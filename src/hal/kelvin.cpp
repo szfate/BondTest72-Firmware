@@ -39,8 +39,7 @@ static PadReading classifyVoltage(float v, float pullupOhms, float maxResistance
 // defence in depth. Rules:
 //   - after clearAll(), ground the return (sinkCh) first;
 //   - only drain forceCh while sinkCh is grounded;
-//   - rebuild from clearAll() rather than clearChannel() — that one leaves the
-//     drain crosspoint closed and every pad then reads GOOD.
+//   - rebuild from clearAll().
 
 // Leaves only sinkCh→Bus::B closed, with forceCh drained.
 static void groundAndDischarge(MuxController& mux, uint8_t forceCh, uint8_t sinkCh) {

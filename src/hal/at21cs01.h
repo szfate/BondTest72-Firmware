@@ -19,9 +19,6 @@ public:
     // Read len bytes from EEPROM starting at addr.
     bool read(uint8_t addr, uint8_t* buf, uint8_t len);
 
-    // Scan all 8 possible slave addresses and log which one(s) ACK. Debug use only.
-    void scanAddresses();
-
     // Write len bytes to EEPROM starting at addr.
     // Handles page boundaries (8 bytes/page) automatically.
     // Blocks up to 6 ms per page for the self-timed write cycle.

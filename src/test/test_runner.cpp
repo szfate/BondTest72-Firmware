@@ -10,13 +10,13 @@ TestRunner::TestRunner(MuxController& mux, AdcDriver& adc, DutDetector& dutDetec
 {
 }
 
-PadResult TestRunner::sweepPad(AdapterBase& adapter, const TestCase& tc, MeasureDirections dirs) {
+PadResult TestRunner::sweepPad(const TestCase& tc, MeasureDirections dirs) {
     PadResult pr = {};
+    const float maxOhms = tc.thresholds->maxBondResistanceOhms;
+    uint8_t adapterCh = _adapter->channelForPin(tc.adapterPin);
+    uint8_t gndCh     = _adapter->channelForPin(tc.gndPin);
 
     if (tc.strategy == TestStrategy::CAP_SENSE) {
-        const float maxOhms = tc.thresholds->maxBondResistanceOhms;
-        uint8_t adapterCh = adapter.channelForPin(tc.adapterPin);
-        uint8_t gndCh     = adapter.channelForPin(tc.gndPin);
         const PullupLevel& lvl = PULLUP_LEVELS[PULLUP_LEVEL_COUNT - 1];  // strongest
 
         if (measuresForward(dirs)) {
@@ -34,10 +34,6 @@ PadResult TestRunner::sweepPad(AdapterBase& adapter, const TestCase& tc, Measure
         pr.bond = (fwdConducted || revConducted) ? BondResult::GOOD : BondResult::OPEN;
         return pr;
     }
-
-    const float maxOhms = tc.thresholds->maxBondResistanceOhms;
-    uint8_t adapterCh = adapter.channelForPin(tc.adapterPin);
-    uint8_t gndCh     = adapter.channelForPin(tc.gndPin);
 
     bool anyConducted = false;
     for (uint8_t i = 0; i < PULLUP_LEVEL_COUNT; i++) {
@@ -61,66 +57,83 @@ PadResult TestRunner::sweepPad(AdapterBase& adapter, const TestCase& tc, Measure
     return pr;
 }
 
-void TestRunner::run(AdapterBase& adapter, const PadMap& padMap, TestResult& out) {
-    out = {};
-    TestResult& result = out;
-    result.slotCount = adapter.getDutCount();
-    result.outcome   = TestOutcome::PASS;
+void TestRunner::begin(AdapterBase& adapter, const PadMap& padMap, TestResult& out) {
+    _adapter = &adapter;
+    _padMap  = &padMap;
+    _out     = &out;
+    _running = true;
 
-    if (result.slotCount == 0 || result.slotCount > MAX_DUT_SLOTS) {
-        LOG_E("test: invalid slot count %u", result.slotCount);
-        result.outcome = TestOutcome::FAIL;
-        result.slotCount = 0;
+    out = {};
+    out.slotCount = adapter.getDutCount();
+    out.outcome   = TestOutcome::PASS;
+
+    if (out.slotCount == 0 || out.slotCount > MAX_DUT_SLOTS) {
+        LOG_E("test: invalid slot count %u", out.slotCount);
+        out.outcome = TestOutcome::FAIL;
+        out.slotCount = 0;
+        finish();
         return;
     }
+    _slot = 0;
+    startSlot();
+}
 
-    for (uint8_t slot = 0; slot < result.slotCount; slot++) {
-        adapter.selectDut(slot);
+void TestRunner::startSlot() {
+    _case = 0;
+    _adapter->selectDut(_slot);
+}
 
-        SlotResult& sr = result.slots[slot];
-        sr.testedCount = 0;
-        sr.goodCount   = 0;
-        sr.present      = false;
-        sr.tested       = false;
+bool TestRunner::step() {
+    if (!_running) return true;
+    TestResult& result = *_out;
+    SlotResult& sr = result.slots[_slot];
 
-        for (uint8_t i = 0; i < padMap.caseCount; i++) {
-            const TestCase& tc = padMap.cases[i];
+    if (_case < _padMap->caseCount) {
+        const TestCase& tc = _padMap->cases[_case++];
+        _mux.clearAll();
+        PadResult pr = sweepPad(tc, _padMap->directions);
 
-            _mux.clearAll();
-            if (tc.strategy == TestStrategy::DISCHARGE) {
-                // Short both cap terminals to tester GND — do not engage a current source.
-                _mux.setChannel(adapter.channelForPin(tc.gndPin), Bus::B);
-                _mux.setChannel(adapter.channelForPin(tc.adapterPin), Bus::B);
-                delayMicroseconds(tc.settleUs);
-                _mux.clearAll();
-                continue;
-            }
-            PadResult pr = sweepPad(adapter, tc, padMap.directions);
+        // Full per-reading detail goes out via sendPadResult; keep this to a summary.
+        LOG_I("slot%u apin%u die%u: result=%s", _slot, tc.adapterPin, tc.diePad,
+              pr.bond == BondResult::GOOD ? "GOOD" : pr.bond == BondResult::OPEN ? "OPEN" : "NOT_TESTED");
 
-            // Full per-reading detail goes out via sendPadResult; keep this to a summary.
-            LOG_I("slot%u apin%u die%u: result=%s", slot, tc.adapterPin, tc.diePad,
-                  pr.bond == BondResult::GOOD ? "GOOD" : pr.bond == BondResult::OPEN ? "OPEN" : "NOT_TESTED");
-
-            sr.byChannel[adapter.channelForPin(tc.adapterPin)] = pr;
-            sr.testedCount++;
-            if (pr.bond == BondResult::GOOD) {
-                sr.goodCount++;
-            } else {
-                // Every measured pad must pass for the run to PASS. A later
-                // FAIL_DUT_REMOVED overwrites this.
-                result.outcome = TestOutcome::FAIL;
-            }
+        sr.byChannel[_adapter->channelForPin(tc.adapterPin)] = pr;
+        sr.testedCount++;
+        if (pr.bond == BondResult::GOOD) {
+            sr.goodCount++;
+        } else {
+            // Every measured pad must pass for the run to PASS. A later
+            // FAIL_DUT_REMOVED overwrites this.
+            result.outcome = TestOutcome::FAIL;
         }
-
-        if (!_dutDetector.checkNow()) {
-            result.outcome = TestOutcome::FAIL_DUT_REMOVED;
-            sr.present = true;   // was present when slot started
-            sr.tested = false;   // removed mid-test
-            break;
-        }
-        sr.present = true;
-        sr.tested = true;
+        return false;
     }
 
+    // Slot done: a DUT pulled mid-test makes the remaining pads read OPEN,
+    // so check it is still there before trusting them.
+    sr.present = true;   // was present when the slot started
+    if (!_dutDetector.checkNow()) {
+        result.outcome = TestOutcome::FAIL_DUT_REMOVED;
+        sr.tested = false;
+        finish();
+        return true;
+    }
+    sr.tested = true;
+
+    if (++_slot >= result.slotCount) {
+        finish();
+        return true;
+    }
+    startSlot();
+    return false;
+}
+
+void TestRunner::abort() {
+    if (_running) LOG_W("test: aborted");
+    finish();
+}
+
+void TestRunner::finish() {
     _mux.clearAll();
+    _running = false;
 }

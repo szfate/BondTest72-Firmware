@@ -33,7 +33,6 @@ _SLOTS_DARK = ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300",
 # Power pads get one hue each, skipping green and red (they read as pass/fail).
 _PAD_SLOTS = [0, 1, 2, 3, 4, 6]
 
-TESTER_MAX_V = 3.3   # pull-up rail: an open bond reads at or near this
 Y_TOP = 3.5          # just above the rail (the legend sits outside the plot)
 IO_MIN_TOP = 1.0     # IO charts: good bonds sit below this; higher readings stretch the view
 

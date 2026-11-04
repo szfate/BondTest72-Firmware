@@ -22,11 +22,6 @@ static uint8_t computeAddr(uint8_t y, uint8_t x) {
 }
 
 // Shift 7-bit address into chip, set switch data, then commit with STB.
-// Do NOT swap digitalWrite for gpio_set_mask/gpio_clr_mask as a "50x speedup"
-// (~200 ns/transaction vs ~10 µs): the ~10 µs per-switch serial window is part
-// of the latchup exposure-window analysis in kelvin.cpp — the ground-reference-
-// first sequencing assumes each switch commit takes this long. Optimizing this
-// away would invalidate that analysis.
 static void writeSwitch(uint8_t chip, uint8_t addr, bool on) {
     const uint8_t dat = DAT_PINS[chip];
     const uint8_t clk = CLK_PINS[chip];
@@ -57,13 +52,6 @@ void MuxController::setChannel(uint8_t ch, Bus bus) {
     const MuxEntry& e = MUX_MAP[ch];
     LOG_D("mux set  ch=%u chip=%u x=%u bus=%u", ch, e.chip, e.channel, (uint8_t)bus);
     writeSwitch(e.chip, computeAddr(static_cast<uint8_t>(bus), e.channel), true);
-}
-
-void MuxController::clearChannel(uint8_t ch, Bus bus) {
-    if (ch >= MUX_CHANNEL_COUNT) { LOG_E("mux: invalid channel %u", ch); return; }
-    const MuxEntry& e = MUX_MAP[ch];
-    LOG_D("mux clr  ch=%u chip=%u x=%u bus=%u", ch, e.chip, e.channel, (uint8_t)bus);
-    writeSwitch(e.chip, computeAddr(static_cast<uint8_t>(bus), e.channel), false);
 }
 
 void MuxController::clearAll() {

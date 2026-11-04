@@ -21,9 +21,12 @@ the desktop app in [`gui/`](../gui/README.md), which shows live tests and opens 
 
 ## provision.py
 
-Writes the adapter EEPROM: sets hardware ID, pad map ID, and manufacture date. Queries the current adapter state first and asks for confirmation before writing. On re-provisioning, the insertion/test counters and manufacture date are kept; if the current record can't be read (and the adapter isn't blank), it refuses rather than resetting the counters to 0.
+Reads or writes the adapter EEPROM. With only `--port` it shows the adapter's current record and writes nothing. With `--hw` and `--padmap` it sets the hardware ID, pad map IDs, lifespan and manufacture date: it queries the current adapter state first, asks for confirmation, then reads the record back and exits with status 1 if any field differs from what was written. On re-provisioning, the insertion/test counters and manufacture date are kept; if the current record can't be read (and the adapter isn't blank), it refuses rather than resetting the counters to 0.
+
+Pad map IDs and names are read from the firmware's table in `src/test/pad_map_registry.cpp`, so the script must run from this repository.
 
 ```sh
+uv run tools/provision.py --port /dev/tty.usbmodem1101                     # read only
 uv run tools/provision.py --port /dev/tty.usbmodem1101 --hw 1 --padmap 2
 uv run tools/provision.py --port COM3 --hw 1 --padmap 3 --date 20260601 --yes
 ```
@@ -32,8 +35,8 @@ uv run tools/provision.py --port COM3 --hw 1 --padmap 3 --date 20260601 --yes
 |------|---------|-------------|
 | `--port` | *(required)* | Serial port |
 | `--baud` | `115200` | Baud rate |
-| `--hw` | *(required)* | Hardware ID (1 = Mezzanine70) |
-| `--padmap` | *(required)* | Pad map IDs, comma-separated (1 = Mezzanine70 COB v1, 2 = Mezzanine70 COB v2, 3 = Mezzanine70 COB v1 1×0.5, 4 = G801-MOSB, 5 = Mezzanine70 0.5×1, 6 = G801-TQVA) |
+| `--hw` | — (read only) | Hardware ID (1 = Mezzanine70 r1, 2 = Mezzanine70 r2). Give it together with `--padmap` to write |
+| `--padmap` | — (read only) | Pad map IDs, comma-separated; the first is the default. `--help` lists the IDs this firmware has (1 = 1x1 v1, 2 = 1x1 v2, 3 = 1x0p5, 4 = G801-MOSB, 5 = 0p5x1, 6 = G801-TQVA) |
 | `--lifespan` | existing, else `250` | Max insertions before EOL. Raising it above the insertion count clears the EOL flag; lowering it to the insertion count or below is refused (counters kept) |
 | `--date` | existing, else today | Manufacture date in `YYYYMMDD` format |
 | `--override` | `false` | Reset insertion/test counters and EOL to 0; also allows provisioning an adapter whose record can't be read, or a lifespan at or below the old insertion count |

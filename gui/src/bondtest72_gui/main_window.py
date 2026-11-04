@@ -22,7 +22,7 @@ from .die_view import GOOD_COLOR, OPEN_COLOR, DieLegend, DieView
 from .models import TestResult
 from .pad_table import PadGroup
 from .results_panel import PadGroupPanel
-from .session import Update
+from .session import Update, fault_text
 from .tester_serial import find_tester_ports
 
 PORT_POLL_MS = 1500          # how often to look for the tester while disconnected
@@ -94,6 +94,8 @@ class MainWindow(QMainWindow):
         self._padmap: int | None = None            # last active pad map the tester reported
         self._history: list[TestResult] = []
         self._user_disconnected = False            # suppresses auto-connect until Connect is pressed
+        self._port = ""                            # port of the current (or last) connection
+        self._rejected_ports: set[str] = set()     # not a tester: never auto-connected again while present
 
         self._build_ui()
         self._wire()
@@ -122,6 +124,7 @@ class MainWindow(QMainWindow):
         self._connect_button = QPushButton("Connect")
         self._padmap_combo = QComboBox(minimumContentsLength=22)
         self._padmap_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self._padmap_combo.setPlaceholderText("—")        # shown while the tester reports no pad maps
         self._default_button = QPushButton("Set as default")
         self._default_button.setToolTip("Store this pad map in the adapter EEPROM as the one "
                                         "selected whenever the adapter is detected")
@@ -178,7 +181,7 @@ class MainWindow(QMainWindow):
         banner_font.setPointSizeF(banner_font.pointSizeF() * 1.8)
         banner_font.setBold(True)
         self._banner.setFont(banner_font)
-        self._banner_detail = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
+        self._banner_detail = QLabel(alignment=Qt.AlignmentFlag.AlignCenter, wordWrap=True)
         self._die_view = DieView()
 
         left = QWidget()
@@ -328,8 +331,10 @@ class MainWindow(QMainWindow):
         if self._conn.is_open:
             return
         devices = self._refresh_ports()
-        if len(devices) == 1 and not self._user_disconnected:
-            self._open_port(devices[0], quiet=True)
+        self._rejected_ports &= set(devices)       # unplugged: may be a tester when it comes back
+        candidates = [device for device in devices if device not in self._rejected_ports]
+        if len(candidates) == 1 and not self._user_disconnected:
+            self._open_port(candidates[0], quiet=True)
         self._update_controls()
 
     def _toggle_connection(self) -> None:
@@ -352,12 +357,17 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, "BondTest72", f"Can't open {port}:\n{exc}")
 
     def _on_connected(self, port: str) -> None:
+        self._port = port
         self.statusBar().showMessage(f"Connected to {port}", 3000)
         self._update_controls()
 
-    def _on_disconnected(self, reason: str) -> None:
-        message = f"Disconnected: {reason}" if reason else "Disconnected"
-        self.statusBar().showMessage(message, 5000)
+    def _on_disconnected(self, reason: str, rejected: bool) -> None:
+        if rejected:
+            self._rejected_ports.add(self._port)
+            message = f"Disconnected from {self._port}: {reason}"
+        else:
+            message = f"Disconnected: {reason}" if reason else "Disconnected"
+        self.statusBar().showMessage(message, 8000 if rejected else 5000)
         self._log.appendPlainText(f"— {message}")
         self._update_controls()
         if self._shown is None:
@@ -366,7 +376,8 @@ class MainWindow(QMainWindow):
     # ——— tester updates —————————————————————————————————————————————————————
 
     def _on_update(self, update: Update) -> None:
-        if isinstance(update.message, p.TestStart):
+        if isinstance(update.message, (p.TestStart, p.Fault)):
+            self._shown = None                     # a fault is the operator's to act on: show it
             self._show_result(None)
         elif isinstance(update.message, p.Error):
             self.statusBar().showMessage(f"Tester error {update.message.code}: {update.message.msg}", 5000)
@@ -443,7 +454,6 @@ class MainWindow(QMainWindow):
         if index != self._padmap_combo.currentIndex():
             self._padmap_combo.setCurrentIndex(index)
         self._padmap_combo.setEnabled(connected and session.can_set_padmap)
-        self._padmap_combo.setPlaceholderText("—")
         active_is_default = any(m.id == active and m.default for m in session.padmaps)
         self._default_button.setEnabled(connected and session.can_set_padmap
                                         and active is not None and not active_is_default)
@@ -451,7 +461,13 @@ class MainWindow(QMainWindow):
         state = session.state or ("—" if connected else "Not connected")
         self._state_label.setText(f"  {state.replace('_', ' ').title()}  ")
         hello = session.hello
-        self._tester_label.setText(f"Tester {hello.uid[-6:]} · fw {hello.build}" if hello else "")
+        tester = f"Tester {hello.uid[-6:]} · fw {hello.build}" if hello else ""
+        if session.old_protocol:
+            tester += f" · protocol {hello.proto}, update the firmware"
+        self._tester_label.setText(tester)
+        self._tester_label.setToolTip(
+            f"The firmware speaks protocol {hello.proto}; this app expects {p.PROTOCOL_VERSION}."
+            if session.old_protocol else "")
         adapter = session.adapter
         self._adapter_label.setText(
             f"Adapter {adapter.aid[-6:]} · {adapter.ins} insertions · {adapter.tests} tests" if adapter else "")
@@ -474,9 +490,13 @@ class MainWindow(QMainWindow):
             shown_padmap = padmap if padmap is not None else DEFAULT_PADMAP
             self._die_view.set_shape(shape_for_padmap(shown_padmap),
                                      f"No die drawing for pad map {shown_padmap}")
-            testing = session.state == "TESTING"
-            self._set_banner("Testing…" if testing else "Ready" if session.can_run else "", None)
-            self._banner_detail.setText(f"{padmap} · {session.padmap_name(padmap)}" if padmap else "")
+            if session.state == "FAULT":
+                self._set_banner("Tester fault", False)
+                self._banner_detail.setText(fault_text(session.fault))
+            else:
+                testing = session.state == "TESTING"
+                self._set_banner("Testing…" if testing else "Ready" if session.can_run else "", None)
+                self._banner_detail.setText(f"{padmap} · {session.padmap_name(padmap)}" if padmap else "")
             if not self._history_list.signalsBlocked():
                 self._history_list.blockSignals(True)
                 self._history_list.setCurrentRow(-1)
@@ -545,7 +565,7 @@ class MainWindow(QMainWindow):
         if not name:
             return
         try:
-            results = results_jsonl.load(Path(name))
+            results, skipped = results_jsonl.load_counted(Path(name))
         except OSError as exc:
             QMessageBox.warning(self, "BondTest72", f"Can't read {name}:\n{exc}")
             return
@@ -553,7 +573,10 @@ class MainWindow(QMainWindow):
         self._history_list.clear()
         for result in results:
             self._add_to_history(result, select=False)
-        self._history_label.setText(f"{len(results)} results from {Path(name).name}")
+        label = f"{len(results)} results from {Path(name).name}"
+        if skipped:
+            label += f" ({skipped} unreadable {'line' if skipped == 1 else 'lines'} skipped)"
+        self._history_label.setText(label)
         if results:
             self._history_list.setCurrentRow(len(results) - 1)
 

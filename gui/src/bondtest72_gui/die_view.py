@@ -15,7 +15,7 @@ from .theme import is_dark
 
 GOOD_COLOR = QColor("#2e9d4f")
 OPEN_COLOR = QColor("#d43c3c")
-UNTESTED_COLOR = QColor("#8a8f98")    # tested by this pad map, but no result yet
+UNTESTED_COLOR = QColor("#8a8f98")    # measurable pad without a result: before a test, or left out of it
 POWER_COLOR = QColor("#e0a020")       # outline for supply pads
 GND_COLOR = QColor("#3d7fd9")         # outline for ground pads
 
@@ -285,7 +285,7 @@ class DieLegend(QLabel):
         pal = self.palette()
         mid = pal.color(QPalette.ColorRole.Mid)
         fills = [("■", GOOD_COLOR, "Good"), ("■", OPEN_COLOR, "Open"),
-                 ("■", UNTESTED_COLOR, "Not tested yet"), ("□", mid, "Not measured")]
+                 ("■", UNTESTED_COLOR, "Not tested"), ("□", mid, "Not measured")]
         # Not the selection outline: its blue reads as Ground in a glyph, and a
         # selected pad is plain to see.
         outlines = [("□", POWER_COLOR, "Supply"), ("□", GND_COLOR, "Ground")]

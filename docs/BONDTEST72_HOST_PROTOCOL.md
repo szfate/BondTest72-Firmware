@@ -17,6 +17,7 @@ All communication is plain ASCII. The host sends commands (uppercase), the teste
 | 1 | Original protocol |
 | 2 | `LIST_PADMAPS`, `SET_DEFAULT_PADMAP`; `SET_PADMAP` replies `OK` and checks adapter compatibility; `active=` on `ADAPTER`, `EVENT ADAPTER_DETECTED` and `EVENT TEST_START`; `state=` on `ADAPTER`; `type=` on `PAD` |
 | 3 | `PROVISION` fields are validated and rejected with `ERROR code=11 msg=INVALID_<FIELD>`; over-long lines are answered with `ERROR code=12 msg=LINE_TOO_LONG` instead of being run truncated; `GET_RESULTS` with no result is answered with `ERROR code=13 msg=NO_RESULTS` instead of silence |
+| 4 | Commands are read during a test: queries are answered, anything else gets `ERROR code=2 msg=BUSY` (earlier versions queued it until the test ended); removing the adapter mid-test ends the test with `EVENT ADAPTER_REMOVED` and no `SUMMARY` |
 
 New fields may be added to existing lines without a version bump, so parsers must ignore keys they don't know.
 
@@ -62,7 +63,9 @@ Start a bond test. Valid in `READY`, `PASS`, or `FAIL` state. In `PASS`/`FAIL` s
 
 **Request:** `RUN`
 
-**Response:** `EVENT TEST_START ...` followed by, for each slot: a `SLOT` line then that slot's `PAD` lines, and finally one `SUMMARY` line. Ignored in other states.
+**Response:** `EVENT TEST_START ...` when the test starts and, once it has finished, for each slot: a `SLOT` line then that slot's `PAD` lines, and finally one `SUMMARY` line. Replies to queries sent during the test can arrive between `EVENT TEST_START` and the first `SLOT`. If the adapter is removed during the test, `EVENT ADAPTER_REMOVED` ends it instead: no `SLOT`/`PAD`/`SUMMARY` lines follow and there is no result for `GET_RESULTS`.
+
+In other states `RUN` is answered with `ERROR code=8 msg=WRONG_STATE` (`ERROR code=2 msg=BUSY` while a test is running).
 
 ---
 
@@ -173,7 +176,7 @@ Values are plain unsigned decimals (no sign, no other characters); `ins`, `tests
 
 **Response (error):** `ERROR code=1 msg=NO_ADAPTER`, `ERROR code=6 msg=MISSING_<FIELD>`, `ERROR code=11 msg=INVALID_<FIELD>` (`INVALID_HW`, `INVALID_PADMAP`, `INVALID_LIFESPAN`, `INVALID_DATE`, `INVALID_INS`, `INVALID_TESTS` or `INVALID_EOL`; the first bad field), or `ERROR code=4 msg=PROVISION_FAILED`
 
-After successful provisioning, the tester reinitializes the adapter and transitions to `ADAPTER_DETECTED` (or `FAULT` on failure).
+After successful provisioning, the tester reinitializes the adapter exactly as if it had just been inserted: `ADAPTER_DETECTED` (then `READY` or `WRONG_ORIENTATION` if a DUT is seated), `EOL_ADAPTER` with `EVENT EOL_WARNING` if the record has `eol=1`, or `FAULT` with `EVENT FAULT` if the adapter check fails. These events may arrive before `OK PROVISION`.
 
 ---
 
@@ -207,7 +210,7 @@ Fields as on `ADAPTER`. `active` is the adapter's default pad map — any earlie
 
 ### `EVENT ADAPTER_REMOVED`
 
-Sent when the adapter is physically removed.
+Sent when the adapter is physically removed. During a test it also ends the test, without a `SUMMARY` (see `RUN`).
 
 ```
 EVENT ADAPTER_REMOVED
@@ -287,8 +290,8 @@ EVENT FAULT msg=<message>
 
 | `msg` | Cause |
 |-------|-------|
-| `ADAPTER_NOT_PROVISIONED` | Adapter EEPROM is blank; `PROVISION` it. Followed by `ADAPTER_INIT_FAILED` |
-| `ADAPTER_INIT_FAILED` | Adapter EEPROM blank, unknown hardware ID, no fitting pad map, or still unreadable after 3 attempts at power-up. An adapter inserted later whose EEPROM can't be read is retried until it reads, without a fault |
+| `ADAPTER_NOT_PROVISIONED` | Adapter EEPROM is blank; `PROVISION` it |
+| `ADAPTER_INIT_FAILED` | Unknown hardware ID, no fitting pad map, or still unreadable after 3 attempts at power-up. An adapter inserted later whose EEPROM can't be read is retried until it reads, without a fault |
 | `ADAPTER_SELF_TEST_FAILED` | The adapter's onboard reference part (r1 diode, r2 1 kΩ) read out of range — the measurement path is not trustworthy |
 | `CONNECTOR_SHORT` | The connector isolation sweep, with the socket empty, found a pad pin conducting to its GND pin; that pad would read GOOD on every DUT. The shorted pins are in the log (`connector isolation: apin… SHORT?`) |
 | `EEPROM_WRITE_FAILED` | A counter or pad map write did not verify after one retry |
@@ -303,7 +306,7 @@ One line per tested die pad, sent during a test run. Format depends on `method`:
 - `STD` / `STD_FW` / `STD_REV` — most IO pads. A Kelvin resistance sweep: 3 pullup levels (280k/27.4k/2.49k). The variant encodes which direction group(s) the line carries: `STD` = both, `STD_FW` = forward only, `STD_REV` = reverse only.
 - `CAP` / `CAP_FW` / `CAP_REV` — pads with a real bypass/decoupling cap (VDDIO/VDD_CORE/PWR_AUX), which can't settle fast enough at 280k/27.4k. Instead of resistance, reports raw voltage samples across the 2.49k-only charging curve. Variants as for `STD`.
 
-The measured direction(s) are set per pad map (`PadMap::directions` in `src/test/pad_map.h`). Most pad maps measure the reverse direction only: forward drive charges the adapter-side bypass cap to ~VCC and is the trigger sequence for the CH446X latch-up on r1 boards. Their PAD lines carry `method=STD_REV`/`CAP_REV` and only the reverse groups; capless DUTs (MOSB) measure both. Unmeasured groups are never sent as zeros — `0Ω` would read as a dead short.
+The measured direction(s) are set per pad map (`PadMap::directions` in `src/test/pad_map.h`). Pad maps for DUTs with bypass caps measure the reverse direction only, so the adapter-side bypass cap is never charged (latch-up defence in depth, see `src/hal/kelvin.cpp`). Their PAD lines carry `method=STD_REV`/`CAP_REV` and only the reverse groups; capless DUTs (MOSB) measure both. Unmeasured groups are never sent as zeros — `0Ω` would read as a dead short.
 
 ```
 PAD slot=<slot> apin=<adapter_pin> dp=<die_pad> type=<type> method=STD_REV result=<GOOD|OPEN> rr=<f,f,f> vr=<f,f,f>
@@ -362,7 +365,7 @@ ERROR code=<code> msg=<message>
 | Code | Name | Description |
 |------|------|-------------|
 | 1 | `NO_ADAPTER` | No adapter PCB is connected |
-| 2 | `BUSY` | Tester is currently running a test |
+| 2 | `BUSY` | A test is running; only the queries `HELLO`, `GET_ADAPTER` and `LIST_PADMAPS` are answered until it ends |
 | 3 | `UNKNOWN_PADMAP` | The requested pad map ID is not available |
 | 4 | `PROVISION_FAILED` | EEPROM provisioning failed |
 | 5 | `NOT_IMPLEMENTED` | Feature not yet implemented |
@@ -387,14 +390,13 @@ The tester operates as a state machine. Some commands are only valid in certain 
   ADAPTER_DETECTED ──EOL reached──▸ EOL_ADAPTER
   READY ──RUN──▸ TESTING ──pass──▸ PASS
   READY ──RUN──▸ TESTING ──fail──▸ FAIL
+  TESTING ──adapter removed──▸ NO_ADAPTER (no result)
   READY ──wrong orientation──▸ WRONG_ORIENTATION
   PASS/FAIL ──DUT removed──▸ ADAPTER_DETECTED
   ADAPTER_DETECTED/READY/WRONG_ORIENTATION/PASS/FAIL ──SET_PADMAP──▸ READY / WRONG_ORIENTATION / ADAPTER_DETECTED (re-sensed DUT)
   any ──fault──▸ FAULT
 ```
 
-| State | Valid commands |
-|-------|---------------|
 Every state also accepts the queries `HELLO`, `GET_ADAPTER` and `LIST_PADMAPS`.
 
 | State | Valid commands (besides the queries) |
@@ -403,18 +405,14 @@ Every state also accepts the queries `HELLO`, `GET_ADAPTER` and `LIST_PADMAPS`.
 | `FAULT` | PROVISION |
 | `ADAPTER_DETECTED` | SET_PADMAP, SET_DEFAULT_PADMAP, GET_RESULTS, PROVISION |
 | `READY` | RUN, SET_PADMAP, SET_DEFAULT_PADMAP, GET_RESULTS, PROVISION |
-| `TESTING` | — |
+| `TESTING` | — (other commands get `ERROR code=2 msg=BUSY`) |
 | `PASS` / `FAIL` | RUN, SET_PADMAP, SET_DEFAULT_PADMAP, GET_RESULTS |
 | `EOL_ADAPTER` | PROVISION |
 | `WRONG_ORIENTATION` | SET_PADMAP, SET_DEFAULT_PADMAP |
 
 The queries are valid in every state.
 
-**Commands sent during a test are queued, not rejected.** A test runs to completion without reading the serial port, so anything the host sends meanwhile is handled right after the result lines — in `PASS`/`FAIL`, not `TESTING`. A `SET_PADMAP` queued this way is therefore accepted and immediately leaves the `PASS`/`FAIL` state. Hosts should wait for `SUMMARY` before changing the pad map. `PROVISION`
-is allowed everywhere except `TESTING`: a freshly manufactured (blank) adapter
-latches the tester into `FAULT`, and provisioning from there is the normal
-entry path — the old "EOL_ADAPTER only" rule was wrong. Commands outside a
-state's set are answered with `ERROR 8 WRONG_STATE` naming the current state.
+During a test the tester keeps reading commands: queries are answered at once, and anything else is refused with `ERROR code=2 msg=BUSY` rather than queued, so a host should wait for `SUMMARY` before changing the pad map. `PROVISION` is accepted in `FAULT` because a blank adapter puts the tester there, and provisioning it is the normal way out. In every other state, commands outside the state's set are answered with `ERROR code=8 msg=WRONG_STATE` naming the current state.
 
 ---
 
@@ -423,7 +421,7 @@ state's set are answered with `ERROR 8 WRONG_STATE` naming the current state.
 ```
 # Host opens serial port and verifies device
 → HELLO
-← HELLO name=BondTest72 build=2026-06-03-74fb8fd uid=A1B2C3D4E5F60718 proto=2
+← HELLO name=BondTest72 build=2026-06-03-74fb8fd uid=A1B2C3D4E5F60718 proto=4
 
 # Adapter plugged in (asynchronous)
 ← EVENT ADAPTER_DETECTED aid=0123456789ABCDEF ahw=1 pm=2 active=2
@@ -454,9 +452,3 @@ state's set are answered with `ERROR 8 WRONG_STATE` naming the current state.
 ← PAD slot=0 apin=63 dp=0 type=IO method=STD_REV result=GOOD rr=53579,6734,1097 vr=0.461,0.559,0.824
   ... (all SLOT/PAD/SUMMARY lines repeated; no EVENT TEST_START)
 ```
-
----
-
-## Protocol Versioning
-
-There is no explicit version negotiation field. The `HELLO` response includes a `build` identifier (git commit date and hash) that the host can use to determine protocol compatibility.

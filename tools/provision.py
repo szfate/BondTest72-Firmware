@@ -20,9 +20,11 @@ Usage:
 """
 
 import argparse
+import re
 import sys
 import time
 from datetime import date
+from pathlib import Path
 
 try:
     import serial
@@ -30,15 +32,27 @@ except ImportError:
     print("ERROR: pyserial not installed.")
     sys.exit(1)
 
-# Known pad maps (mirrors pad_map_registry.cpp)
-PAD_MAPS = {
-    1: "1x1 v1 COB (63 cases — die44 unconnected)",
-    2: "1x1 v2 COB (64 cases — die44 connected)",
-    3: "1x0.5  (64 cases — 1×0.5 die)",
-    4: "G801-MOSB (69 cases — unique pinout, single GND, no bypass caps)",
-    5: "0p5x1 (64 cases — 0.5×1 die)",
-    6: "G801-TQVA (41 cases — 37 IO + 4 VDD w/ caps, 6 GND)",
-}
+PAD_MAP_REGISTRY = Path(__file__).resolve().parent.parent / "src" / "test" / "pad_map_registry.cpp"
+
+
+def load_pad_maps(source: Path = PAD_MAP_REGISTRY) -> dict[int, str]:
+    """Pad map ID → "<name> (<n> cases)", read from the firmware's pad map table
+    (the _maps[] array in pad_map_registry.cpp), so IDs and names can't drift
+    from what the tester runs. LIST_PADMAPS can't be used instead: the tester
+    answers it with an error until the adapter is provisioned."""
+    try:
+        text = source.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise SystemExit(f"ERROR: can't read the pad map table {source}: {exc}")
+    table = text[text.find("static const PadMap _maps[]"):]
+    entry = re.compile(r'\.id\s*=\s*(\d+),\s*\.name\s*=\s*"([^"]*)".*?\.caseCount\s*=\s*(\d+)', re.S)
+    maps = {int(m[1]): f"{m[2]} ({m[3]} cases)" for m in entry.finditer(table)}
+    if not maps:
+        raise SystemExit(f"ERROR: no pad maps found in {source}")
+    return maps
+
+
+PAD_MAPS = load_pad_maps()
 
 ADAPTER_HW_NAMES = {
     1: "Mezzanine70 r1",
@@ -144,6 +158,13 @@ def send_provision(ser: "serial.Serial", hw_id: int, padmap_ids: list[int], life
     return False
 
 
+def readback_mismatches(info: dict, expected: dict[str, object]) -> list[str]:
+    """Fields of a GET_ADAPTER reply that differ from what was provisioned,
+    as "field=<read> (expected <wanted>)"."""
+    return [f"{key}={info.get(key, '?')} (expected {want})"
+            for key, want in expected.items() if info.get(key) != str(want)]
+
+
 def fmt_date(d: str) -> str:
     if not d or d == "0":
         return "not set"
@@ -186,7 +207,7 @@ def main():
                     help=f"Hardware ID ({', '.join(f'{k}={v}' for k, v in ADAPTER_HW_NAMES.items())}). "
                          "Omit along with --padmap to just read and display current EEPROM contents.")
     ap.add_argument("--padmap",  default=None,
-                    help=f"Pad map IDs, comma-separated ({', '.join(f'{k}={v.split()[0]}' for k, v in PAD_MAPS.items())})")
+                    help=f"Pad map IDs, comma-separated ({', '.join(f'{k}={v.rsplit(' (', 1)[0]}' for k, v in PAD_MAPS.items())})")
     ap.add_argument("--date",    default=None,
                     help="Manufacture date YYYYMMDD (default: keep the adapter's date; today for a blank adapter)")
     ap.add_argument("--lifespan", type=int, default=None,
@@ -328,15 +349,32 @@ def main():
 
     print("  OK.")
 
-    # Read back to confirm
+    # Read back and compare with what was sent: OK PROVISION only says the
+    # tester accepted the request.
     print("\nAdapter after provisioning:")
     info, err = query_adapter(ser)
-    if info:
-        print_adapter_info(info)
-    else:
-        print("  (could not read back adapter info)")
-
     ser.close()
+    if not info:
+        print(f"  ERROR: could not read back the adapter: {parse_error_line(err) if err else 'no response'}")
+        sys.exit(1)
+    print_adapter_info(info)
+    expected = {
+        "ahw": args.hw,
+        "pm": ",".join(str(p) for p in padmap_ids),
+        "lifespan": lifespan,
+        "mfg_date": mfg_date,
+        "ins": counter_ins or 0,
+        "tests": counter_tests or 0,
+        "eol": counter_eol or 0,
+    }
+    if mismatches := readback_mismatches(info, expected):
+        print("\nERROR: the adapter doesn't hold what was written:")
+        for mismatch in mismatches:
+            print(f"  {mismatch}")
+        sys.exit(1)
+    if info.get("state") == "FAULT":
+        print("\nWARNING: the record is correct, but the tester is in FAULT after re-reading the adapter")
+        print("         (self-test or connector check failed). Its log says which; re-seat the adapter.")
 
 
 if __name__ == "__main__":

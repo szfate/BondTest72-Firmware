@@ -59,3 +59,14 @@ def test_append_creates_daily_file(tmp_path, trace_lines):
     rj.append(path, result)
     rj.append(path, result)
     assert len(rj.load(path)) == 2
+
+
+def test_damaged_lines_are_skipped_and_counted(tmp_path, trace_lines):
+    path = tmp_path / "damaged.jsonl"
+    rj.append(path, assembled(trace_lines))
+    with path.open("ab") as f:
+        f.write(b'{"ts": "2026-10-15T\xff\xfe broken\n')     # not UTF-8, not JSON
+        f.write(b'{"no": "fields"}\n')
+    rj.append(path, assembled(trace_lines))
+    results, skipped = rj.load_counted(path)
+    assert len(results) == 2 and skipped == 2

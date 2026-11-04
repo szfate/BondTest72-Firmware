@@ -24,7 +24,6 @@ constexpr bool measuresReverse(MeasureDirections d) { return d != MeasureDirecti
 
 enum class TestStrategy : uint8_t {
     STANDARD,    // one reading per pullup level
-    DISCHARGE,   // ground both pins for settleUs; no result
     CAP_SENSE,   // pads with a bypass cap, where the 280k/27.4k levels would take
                  // tens to hundreds of ms to settle: 2.49k only, sampled as a
                  // charging curve. settleUs must cover ≥~3τ of the die-side net
@@ -43,11 +42,11 @@ enum class PadType : uint8_t {
 struct TestCase {
     uint8_t               adapterPin;  // pin under test
     uint8_t               gndPin;      // reference/return
-    uint8_t               diePad;      // for reporting; 0 for DISCHARGE
+    uint8_t               diePad;      // for reporting
     TestStrategy          strategy;
     PadType               padType;
     uint16_t              settleUs;
-    const TestThresholds* thresholds;  // nullptr only for DISCHARGE
+    const TestThresholds* thresholds;
 };
 
 struct PadMap {
@@ -60,7 +59,7 @@ struct PadMap {
     uint8_t          presencePadB;        // grounded for DUT presence
     float            presenceThresholdV;  // sense below this → DUT present
     bool             checkOrientation;    // only when a flipped DUT reliably reads open
-    MeasureDirections directions;         // REVERSE_ONLY when the DUT has bypass caps: forward
-                                          // drive charges the adapter-side cap, the latch-up
-                                          // trigger (hal/kelvin.cpp). BOTH only for capless DUTs.
+    MeasureDirections directions;         // REVERSE_ONLY when the DUT has bypass caps, so the
+                                          // adapter-side cap is never charged (defence in depth,
+                                          // see hal/kelvin.cpp). BOTH for capless DUTs.
 };

@@ -203,17 +203,6 @@ bool AT21CS01Driver::read(uint8_t addr, uint8_t* buf, uint8_t len) {
     return false;
 }
 
-void AT21CS01Driver::scanAddresses() {
-    LOG_I("eeprom: scanning all 8 slave addresses...");
-    for (uint8_t sa = 0; sa < 8; sa++) {
-        uint8_t devBase = 0xA0 | (sa << 1);
-        if (!resetAndDiscover()) { LOG_E("eeprom: scan: discovery failed at sa=%u", sa); continue; }
-        bool ack = sendByte(devBase | 0);
-        stop();
-        LOG_I("eeprom: sa=%u (devBase=0x%02X) -> %s", sa, devBase, ack ? "ACK" : "NACK");
-    }
-}
-
 bool AT21CS01Driver::write(uint8_t addr, const uint8_t* buf, uint8_t len) {
     while (len > 0) {
         uint8_t chunk = static_cast<uint8_t>(((addr & ~0x07u) + 8u) - addr);

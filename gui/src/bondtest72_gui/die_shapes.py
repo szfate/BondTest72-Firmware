@@ -8,8 +8,8 @@ top-right corner and running counter-clockwise:
     bottom — left to right
     right  — bottom to top
 
-The docs/DUT_PADMAP_*.md files call these sides North, East, South and West
-(in that ring order), so "East" is the side drawn on the left.
+This matches the docs/DUT_PADMAP_*.md files: "die pad 0 is at the top-right
+corner; numbers increase counter-clockwise".
 
 The tester reports results by die pad number (dp=), so drawing a result only
 needs the ring position of each dp. Pad roles here are used for pads the

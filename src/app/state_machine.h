@@ -20,8 +20,8 @@ class   TestRunner;
 class   HostProtocol;
 enum class DutEvent : uint8_t;
 
-constexpr uint32_t ADAPTER_POLL_INTERVAL_MS       = 1500;
-constexpr uint32_t ADAPTER_POLL_INTERVAL_FAST_MS  = 100;
+constexpr uint32_t ADAPTER_POLL_INTERVAL_MS       = 1500;  // adapter liveness while one is present
+constexpr uint32_t ADAPTER_POLL_INTERVAL_FAST_MS  = 100;   // insertion poll in NO_ADAPTER; liveness while TESTING
 constexpr uint8_t  BOOT_INIT_ATTEMPTS        = 3;    // adapter EEPROM reads at power-up before a read failure latches FAULT
 constexpr uint32_t ADAPTER_INSERT_SETTLE_MS  = 100;  // wait after adapter presence first detected before the first EEPROM read — half-seated contacts read as garbage/blank
 constexpr uint32_t DUT_INSERT_SETTLE_MS      = 1000;  // debounce: ignore poll after insertion until connector is seated
@@ -70,6 +70,7 @@ private:
     void handleListPadMaps();
     bool checkAdapterAlive();  // returns false and transitions to NO_ADAPTER if adapter gone
     void startTest();
+    void finishTest();
     void tryStartTest();
     void sendResults();
     // Returns false (after escalating to EVENT FAULT + FAULT state) if the
@@ -93,7 +94,7 @@ private:
     EepromData    _eepromData;
     EepromManager::ReadResult _lastEepromResult = EepromManager::ReadResult::Blank;
 
-    uint32_t      _lastAdapterLivePoll   = 0;  // 1500 ms liveness cadence while an adapter is present
+    uint32_t      _lastAdapterLivePoll   = 0;  // liveness cadence while an adapter is present (faster while testing)
     uint32_t      _lastAdapterInsertPoll = 0;  // 100 ms insertion cadence while in NO_ADAPTER — separate so the cadences can't fight
     uint32_t      _adapterSettleUntil = 0;  // 0 = not detecting; else don't init adapter until this time (insertion settle)
     uint32_t      _lastDutPoll      = 0;

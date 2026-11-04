@@ -14,7 +14,10 @@
 //   3 — PROVISION fields validated (ERROR INVALID_FIELD); over-long lines
 //       answered with ERROR LINE_TOO_LONG instead of running truncated;
 //       GET_RESULTS with no result answered with ERROR NO_RESULTS
-constexpr uint8_t PROTOCOL_VERSION = 3;
+//   4 — commands are read during a test: queries answered, the rest refused
+//       with ERROR BUSY; a test ends without SUMMARY when the adapter is
+//       removed (EVENT ADAPTER_REMOVED)
+constexpr uint8_t PROTOCOL_VERSION = 4;
 
 enum class ErrorCode : uint8_t {
     NO_ADAPTER            = 1,

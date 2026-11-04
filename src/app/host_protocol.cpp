@@ -249,16 +249,11 @@ void HostProtocol::sendAdapterDetected(uint8_t hwId, const uint8_t (&padmapIds)[
     Serial.println();
 }
 
-// pads= counts measured pads only; DISCHARGE steps never produce a PAD line.
 // name= is always the last field and runs to end of line, because pad map
 // names contain spaces.
 void HostProtocol::sendPadmapEntry(const PadMap& padMap, bool isDefault, bool isActive) {
-    uint8_t pads = 0;
-    for (uint8_t i = 0; i < padMap.caseCount; i++)
-        if (padMap.cases[i].strategy != TestStrategy::DISCHARGE) pads++;
-
     Serial.print("PADMAP id=");    Serial.print(padMap.id);
-    Serial.print(" pads=");        Serial.print(pads);
+    Serial.print(" pads=");        Serial.print(padMap.caseCount);
     Serial.print(" default=");     Serial.print(isDefault ? 1 : 0);
     Serial.print(" active=");      Serial.print(isActive ? 1 : 0);
     Serial.print(" name=");        Serial.println(padMap.name);

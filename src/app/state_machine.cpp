@@ -66,6 +66,8 @@ void StateMachine::update() {
         handleCommand(cmd);
 
     pollAdapterLiveness(now);
+    if (_state == State::TESTING && _testRunner.step())
+        finishTest();
     pollDut(now);
     // Consumed unconditionally every cycle (NOT inside pollDut — startPressed()
     // is a consume-on-read latch, and gating it would let a press during a test
@@ -80,7 +82,11 @@ void StateMachine::update() {
 
 void StateMachine::pollAdapterLiveness(uint32_t now) {
     if (_state != State::NO_ADAPTER) {
-        if (now - _lastAdapterLivePoll >= ADAPTER_POLL_INTERVAL_MS) {
+        // Faster while testing: a pulled adapter aborts the run instead of
+        // letting it finish on open pins.
+        uint32_t interval = _state == State::TESTING ? ADAPTER_POLL_INTERVAL_FAST_MS
+                                                     : ADAPTER_POLL_INTERVAL_MS;
+        if (now - _lastAdapterLivePoll >= interval) {
             checkAdapterAlive();
             _lastAdapterLivePoll = now;
         }
@@ -162,13 +168,16 @@ void StateMachine::transition(State next) {
 }
 
 void StateMachine::handleAdapterArrival(bool initOk) {
-    // Shared tail of adapter arrival — used by boot (begin) and the runtime
-    // insertion poll. Healthy arrivals go to ADAPTER_DETECTED; EOL adapters are
-    // rejected with an EVENT EOL_WARNING; init failure and a failed adapter
-    // check are fatal (FAULT). Callers retry a failed EEPROM read
+    // Shared tail of adapter arrival — used by boot (begin), the runtime
+    // insertion poll and PROVISION. Healthy arrivals go to ADAPTER_DETECTED; EOL
+    // adapters are rejected with an EVENT EOL_WARNING; init failure and a failed
+    // adapter check are fatal (FAULT). Callers retry a failed EEPROM read
     // (eepromReadFailed()) themselves before calling this with false.
     if (!initOk) {
-        _hostProtocol.sendFault("ADAPTER_INIT_FAILED");
+        // One FAULT per failure: the message is the operator's instruction, and
+        // a blank adapter needs provisioning, not re-seating.
+        _hostProtocol.sendFault(_lastEepromResult == EepromManager::ReadResult::Blank
+                                    ? "ADAPTER_NOT_PROVISIONED" : "ADAPTER_INIT_FAILED");
         transition(State::FAULT);
         return;
     }
@@ -252,7 +261,8 @@ void StateMachine::handleDutEvent(DutEvent ev) {
 // there. Pad map changes are allowed whenever a healthy adapter is in and no
 // test is running — including WRONG_ORIENTATION, since picking the wrong map
 // is itself a common cause of a "flipped" reading. Never during TESTING: a
-// mid-test swap would invalidate the result's pad labels.
+// mid-test swap would invalidate the result's pad labels. A command refused
+// during TESTING is answered BUSY rather than WRONG_STATE.
 constexpr uint16_t cmdBit(HostCommand c) { return 1u << static_cast<uint8_t>(c); }
 
 static constexpr uint16_t CMD_QUERIES  = cmdBit(HostCommand::HELLO) | cmdBit(HostCommand::GET_ADAPTER) |
@@ -276,7 +286,10 @@ void StateMachine::handleCommand(HostCommand cmd) {
     // PROVISION_INVALID only reports a malformed PROVISION line — same gate as PROVISION.
     HostCommand gated = cmd == HostCommand::PROVISION_INVALID ? HostCommand::PROVISION : cmd;
     if (!(CMD_MASK[static_cast<uint8_t>(_state)] & cmdBit(gated))) {
-        _hostProtocol.sendError(ErrorCode::WRONG_STATE, stateName(_state));
+        if (_state == State::TESTING)
+            _hostProtocol.sendError(ErrorCode::BUSY, "BUSY");
+        else
+            _hostProtocol.sendError(ErrorCode::WRONG_STATE, stateName(_state));
         return;
     }
 
@@ -316,11 +329,11 @@ void StateMachine::handleCommand(HostCommand cmd) {
             } else if (!provisionEeprom(req)) {
                 _hostProtocol.sendError(ErrorCode::PROVISION_FAILED, "PROVISION_FAILED");
             } else {
+                // Same arrival path as an inserted adapter, so a record written
+                // with eol=1 lands in EOL_ADAPTER and a failure sends EVENT FAULT.
                 _adapter = nullptr; _padMap = nullptr;
-                if (!tryInitAdapter()) {
-                    transition(State::FAULT);
-                } else if (checkAdapter()) {
-                    transition(State::ADAPTER_DETECTED);
+                handleAdapterArrival(tryInitAdapter());
+                if (_state == State::ADAPTER_DETECTED) {
                     // Re-provisioning with a DUT seated: same situation as boot.
                     _dutDetector.prime();
                     syncStateToDut();
@@ -393,7 +406,6 @@ bool StateMachine::tryInitAdapter() {
 
     if (result == EepromManager::ReadResult::Blank) {
         LOG_E("adapter: eeprom blank — adapter must be provisioned before use");
-        _hostProtocol.sendFault("ADAPTER_NOT_PROVISIONED");
         return false;
     }
 
@@ -588,6 +600,9 @@ bool StateMachine::flushEeprom() {
 bool StateMachine::checkAdapterAlive() {
     if (_eepromMgr.isPresent()) return true;
     LOG_W("adapter removed");
+    // A run in progress ends here without a result: no SUMMARY, and the
+    // counters aren't written to an adapter that is gone.
+    _testRunner.abort();
     if (_adapter) _adapter->setEolLed(false);  // adapter is going away; clear its LED state first
     _hostProtocol.sendAdapterRemoved();
     _adapter = nullptr;
@@ -624,11 +639,16 @@ void StateMachine::startTest() {
         _eepromData.insertionCount,
         _eepromData.testCount);
 
+    // The runner overwrites _lastResult from here on, so there is no result
+    // to replay until this test finishes.
+    _lastResultPadMap = nullptr;
     transition(State::TESTING);
-    _ledManager.update(_state);
+    _testRunner.begin(*_adapter, *_padMap, _lastResult);
+}
 
-    _lastResultPadMap = _padMap;
-    _testRunner.run(*_adapter, *_padMap, _lastResult);
+// update() steps the runner while in TESTING and calls this once it is done.
+void StateMachine::finishTest() {
+    _lastResultPadMap = _padMap;  // SET_PADMAP is refused during TESTING: still the map the test ran
     _eepromData.testCount++;
     // On flush failure the machine is in FAULT — skip results/host reporting.
     if (!flushEeprom()) return;
@@ -656,7 +676,6 @@ void StateMachine::sendResults() {
         if (!sr.tested) continue;
         for (uint8_t i = 0; i < _lastResultPadMap->caseCount; i++) {
             const TestCase& tc = _lastResultPadMap->cases[i];
-            if (tc.strategy == TestStrategy::DISCHARGE) continue;
             uint8_t channel = _adapter->channelForPin(tc.adapterPin);
             _hostProtocol.sendPadResult(slot, tc.adapterPin, tc.diePad, tc.strategy, tc.padType,
                                         _lastResultPadMap->directions, sr.byChannel[channel]);

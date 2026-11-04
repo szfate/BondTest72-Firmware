@@ -92,28 +92,53 @@ Polling and settle intervals are named constants at the top of
 
 ---
 
-## AT21CS01 EEPROM Layout (36 bytes on the wire: 32-byte header + 4-byte CRC-32)
+## AT21CS01 EEPROM Layout
 
+This is the single reference for the adapter EEPROM. Adapters in the field carry
+this layout, so it can only be extended, never reinterpreted (see Layout versioning
+below).
+
+The record is 36 bytes at EEPROM address 0: a 32-byte header plus a 4-byte CRC-32.
 Packed/unpacked by `eepromSerialize`/`eepromDeserialize` (`src/adapter/eeprom_layout.h/.cpp`):
 
 ```
 Offset  Size  Field
 ──────  ────  ──────────────────────────────────────────────────
-0       2     magic sentinel
+0       2     magic sentinel  { 0xB7, 0x72 }
 2       1     hwId  (AdapterHardware enum: 0x01=Mezzanine70, 0x02=Mezzanine70r2)
-3       1     rfu    (reserved, 0xFF — earmarked as layout_version if a
-                      second header layout ever exists)
+3       1     rfu    (reserved, 0xFF — layout version byte, see below)
 4       4     padmap_ids[4]  (0xFF-terminated list; the first usable entry is the
-                              default — see PadMap Selection Priority)
-8       4     reserved
+                              default — see PadMap Selection Priority;
+                              SET_DEFAULT_PADMAP reorders it)
+8       4     reserved (written 0x00)
 12      4     designed_lifespan   (uint32, max insertions before EOL — set at manufacture)
-16      4     date_of_manufacture (uint32, YYYYMMDD)
+16      4     date_of_manufacture (uint32, YYYYMMDD, e.g. 20260101)
 20      4     insertion_count     (uint32, physical DUT insertions — wear metric)
 24      4     test_count          (uint32, completed test runs)
 28      4     eol_reached         (uint32: 0 = ok, 0xFFFFFFFF = EOL)
 ──────────────────────────────────────────────────────────────
 32      4     CRC-32 over bytes 0–31
+36..127       unused (not written by v1 firmware)
 ```
+
+- **Byte order:** all 32-bit fields, including the CRC, are little-endian.
+- **CRC:** CRC-32/ISO-HDLC (the zlib/Ethernet CRC: reflected polynomial
+  `0xEDB88320`, init and final XOR `0xFFFFFFFF`) over bytes 0–31. In Python,
+  `zlib.crc32(header)` gives the same value.
+- **Read checks:** the magic must match and the CRC must verify; `rfu` and the
+  reserved bytes 8–11 are not checked.
+
+### Layout versioning
+
+Byte 3 (`rfu`) is the layout version. `0xFF` means **v1**, the layout above, and
+it keeps that meaning permanently: every adapter shipped so far has `0xFF` there.
+Rules for any future layout:
+
+- Firmware must keep reading `rfu = 0xFF` records as v1.
+- A new layout uses another value in byte 3, and new data goes in bytes 36–127
+  so the v1 header stays where it is.
+- Pad map IDs in `padmap_ids` are stored on shipped adapters: an ID in use must
+  never be renumbered or reused for a different pad map.
 
 Also read separately (not part of this struct): a factory-burned 64-bit serial
 number from the AT21CS01's security register (`AT21CS01Driver::readSerial()`),
@@ -126,7 +151,9 @@ exposed as the adapter's `aid=` on `ADAPTER`/`EVENT ADAPTER_DETECTED`/`EVENT TES
   ID LED on the adapter board and blocks further testing (state → `EOL_ADAPTER`)
 - If the CRC check fails on read → treat as `CrcError`; a blank (all-0xFF)
   EEPROM is distinguished as `Blank` (`EepromManager::ReadResult`) and reported
-  to the host as `ERROR code=7 msg=ADAPTER_NOT_PROVISIONED`, not a generic fault
+  to the host as `EVENT FAULT msg=ADAPTER_NOT_PROVISIONED` on arrival (and as
+  `ERROR code=7 msg=ADAPTER_NOT_PROVISIONED` to commands that need an adapter),
+  not a generic fault
 
 ---
 
@@ -137,7 +164,6 @@ exposed as the adapter's `aid=` on `ADAPTER`/`EVENT ADAPTER_DETECTED`/`EVENT TES
 ```
 getDutCount()             → number of DUT slots
 selectDut(index)          → activate one slot (no-op for single-DUT adapters)
-getPadCount()             → pads per DUT slot
 getAdapterHardware()      → hardware ID enum
 getPinout()               → connector pinout; pad maps with the same pinout can run on this adapter
 channelForPin(adapterPin) → adapter pin (1-indexed) → mux logical channel
@@ -178,11 +204,11 @@ independently against its own reference pin (`pad_map.h`):
 struct TestCase {
     uint8_t               adapterPin;  // adapter pin under test (1-indexed)
     uint8_t               gndPin;      // adapter GND pin — reference/return for the sweep
-    uint8_t               diePad;      // die pad number (for logging; 0 for DISCHARGE steps)
-    TestStrategy          strategy;    // STANDARD | DISCHARGE | CAP_SENSE
+    uint8_t               diePad;      // die pad number (for reporting)
+    TestStrategy          strategy;    // STANDARD | CAP_SENSE
     PadType                padType;     // IO | VDDIO | VDD_CORE | PWR_AUX | GND
     uint16_t              settleUs;    // per-case settle time before sampling
-    const TestThresholds* thresholds;  // resistance ceiling for GOOD/OPEN (nullptr only valid for DISCHARGE)
+    const TestThresholds* thresholds;  // resistance ceiling for GOOD/OPEN
 };
 
 struct PadMap {
@@ -200,8 +226,7 @@ struct PadMap {
 directions set by the pad map's `PadMap::directions`). `CAP_SENSE` pads
 (VDDIO/VDD_CORE/PWR_AUX — real bypass caps
 that can't settle fast enough at 280k/27.4k) instead sample a charging curve at
-one fixed 2.49k pullup. `DISCHARGE` is a prep step around CAP_SENSE
-pads with no result recorded. See `TestRunner` below and `EVENT TEST_START`'s
+one fixed 2.49k pullup. See `TestRunner` below and `EVENT TEST_START`'s
 `max_bond_r_ohms`/`current_list_ua`/`cap_time_list_us` in the host protocol doc
 for exactly what's compared against what.
 
@@ -260,12 +285,14 @@ On flipped-pin detection (`DutEvent::WRONG_ORIENTATION`): transition to `WRONG_O
 
 There is no separate `AdapterMonitor` class — this is folded into
 `StateMachine::update()`/`checkAdapterAlive()`, called every
-`ADAPTER_POLL_INTERVAL_MS` (1500 ms) in any state except `NO_ADAPTER`:
+`ADAPTER_POLL_INTERVAL_MS` (1500 ms) in any state except `NO_ADAPTER`, and every
+`ADAPTER_POLL_INTERVAL_FAST_MS` (100 ms) while `TESTING`:
 
 ```
 checkAdapterAlive():
     if eepromMgr.isPresent(): return true
     // adapter physically removed
+    abort a running test (no SUMMARY, counters not written)
     clear adapter's EOL LED, send EVENT ADAPTER_REMOVED, drop _adapter/_padMap
     transition → NO_ADAPTER
     return false
@@ -288,21 +315,33 @@ Adapter-agnostic. Receives an `AdapterBase&` and `PadMap&` (`src/test/test_runne
 There is no neighbour concept — every `TestCase` is measured independently
 against its own `gndPin`.
 
+The runner is incremental: `begin()` starts a run and `StateMachine::update()`
+calls `step()` once per `loop()` pass while in `TESTING`, so between pads the
+main loop still answers host queries (other commands get `ERROR BUSY`), watches
+the adapter and feeds the watchdog. A step is one test case — a few ms for a
+STANDARD pad, up to ~50 ms for a CAP_SENSE pad measured in both directions — or
+a slot's closing presence check. Removing the adapter `abort()`s the run.
+
 ```
-run(adapter, padMap):
-    for slot in 0..adapter.getDutCount()-1:
-        adapter.selectDut(slot)
-        for tc in padMap.cases:
-            if tc.strategy == DISCHARGE:
-                short adapterPin + gndPin to Bus::B for tc.settleUs   // drain cap, no result
-                continue
-            result = sweepPad(adapter, tc)                            // see below
-            record result under this slot/channel
-        if not dutDetector.checkNow():
-            outcome = FAIL_DUT_REMOVED; break                          // DUT pulled mid-test
-    // after all slots: PASS only if every tested pad's result is GOOD
-    return result
+begin(adapter, padMap, out):  reset out, slot = 0, adapter.selectDut(0)
+
+step():                                      // true once the run is finished
+    if a test case is left in this slot:
+        result = sweepPad(adapter, tc)        // see below
+        record result under this slot/channel
+        return false
+    if not dutDetector.checkNow():
+        outcome = FAIL_DUT_REMOVED; return true    // DUT pulled mid-test
+    next slot (adapter.selectDut), or return true after the last one
+    // PASS only if every tested pad's result is GOOD
 ```
+
+The state machine sends the results (`SLOT`/`PAD`/`SUMMARY`) once the run has
+finished and the counters are written.
+
+A hardware watchdog (`WATCHDOG_TIMEOUT_MS` in `src/main.cpp`, 2 s) resets the
+tester if `loop()` stops running; the longest blocking stretch is adapter
+arrival at boot, well under a second.
 
 `sweepPad(adapter, tc)`:
 - **STANDARD** (most IO pads): for each of the 3 pullup levels (280k/27.4k/2.49k,
@@ -336,9 +375,9 @@ uniformly at every pullup level via `classifyVoltage()` in `hal/kelvin.cpp`:
   `GOOD`
 - No reading below the ceiling → `OPEN`
 
-Pad maps for DUTs with bypass caps measure reverse only: forward drive charges
-the adapter-side bypass cap to ~VCC, the trigger sequence for the CH446X
-latch-up. Capless DUTs (MOSB) measure both directions (`PadMap::directions`). The `PAD` line's `method=` field
+Pad maps for DUTs with bypass caps measure reverse only, so the adapter-side
+bypass cap is never charged (latch-up defence in depth; VEE ≈ −VSYS keeps the
+CH446X out of reach of latch-up, see `src/hal/kelvin.cpp`). Capless DUTs (MOSB) measure both directions (`PadMap::directions`). The `PAD` line's `method=` field
 encodes which directions it carries — `STD`/`STD_FW`/`STD_REV` for STANDARD,
 `CAP`/`CAP_FW`/`CAP_REV` for CAP_SENSE, with the corresponding `rf=`/`rr=`/
 `vf=`/`vr=`/`vfs=`/`vrs=` groups present only for measured directions — see
@@ -435,29 +474,24 @@ ERROR code=<uint> msg=<string>
 
 ### Error codes
 
-| Code | Name | Description |
-|------|------|-------------|
-| 1 | NO_ADAPTER | No adapter detected |
-| 2 | BUSY | Tester busy (testing or scanning) |
-| 3 | UNKNOWN_PADMAP | Pad map ID not found |
-| 4 | PROVISION_FAILED | EEPROM write failed (at provision time) |
-| 5 | NOT_IMPLEMENTED | Command not implemented |
-| 6 | MISSING_FIELD | Required PROVISION field omitted |
-| 7 | ADAPTER_NOT_PROVISIONED | Adapter EEPROM present but blank |
-| 8 | WRONG_STATE | Command not valid in current state |
-| 9 | EEPROM_WRITE_FAILED | Reserved — never emitted; a failed runtime flush escalates to EVENT FAULT + FAULT state |
+The full list, with the `msg=` values, is in
+[BONDTEST72_HOST_PROTOCOL.md — Error Responses](BONDTEST72_HOST_PROTOCOL.md#error-responses).
 
 ---
 
-## Mid-Test DUT Removal
+## Mid-Test Removal
 
 DUT polling is **suspended during TESTING** to avoid MUX contention.
 
 If the DUT is removed mid-test, the ESD diode path disappears and remaining pads read
-as open (~3.3 V) — they naturally register as FAIL. At the end of the scan,
-`TestRunner` performs one final `dutDetector.checkNow()`:
-- DUT absent → `result.cause = FAIL_DUT_REMOVED`
+as open (~3.3 V) — they naturally register as FAIL. At the end of each slot,
+`TestRunner` performs one `dutDetector.checkNow()`:
+- DUT absent → `outcome = FAIL_DUT_REMOVED` (`SUMMARY ... fail_reason=DUT_REMOVED`)
 - Result is sent to host; state machine transitions to FAIL
+
+If the adapter is removed mid-test, the liveness poll (every 100 ms while
+testing) aborts the run: `EVENT ADAPTER_REMOVED`, no result lines, and the
+counters are not written.
 
 ---
 

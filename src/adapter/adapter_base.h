@@ -29,7 +29,6 @@ public:
 
     virtual uint8_t      getDutCount()           const = 0;
     virtual void         selectDut(uint8_t index)      = 0;
-    virtual uint8_t      getPadCount()           const = 0;
     virtual AdapterHardware getAdapterHardware()  const = 0;
     virtual AdapterPinout   getPinout()           const = 0;
     virtual uint8_t      channelForPin(uint8_t adapterPin) const = 0;

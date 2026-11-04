@@ -21,6 +21,5 @@ class MuxController {
 public:
     void begin();
     void setChannel(uint8_t ch, Bus bus);
-    void clearChannel(uint8_t ch, Bus bus);
     void clearAll();
 };

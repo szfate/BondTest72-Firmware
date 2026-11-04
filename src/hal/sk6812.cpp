@@ -48,11 +48,6 @@ void SK6812Controller::setPixel(uint8_t index, uint8_t r, uint8_t g, uint8_t b) 
     strip.setPixelColor(index, strip.Color(r, g, b));
 }
 
-void SK6812Controller::setAll(uint8_t r, uint8_t g, uint8_t b) {
-    for (uint8_t i = 0; i < LED_PIXEL_COUNT; i++)
-        strip.setPixelColor(i, strip.Color(r, g, b));
-}
-
 void SK6812Controller::clear() {
     strip.clear();
 }

@@ -16,7 +16,8 @@ from serial.tools import list_ports
 BAUD_RATE = 115200
 
 # USB vendor ID of the Raspberry Pi RP2350 (the tester's Pico 2). Any Pico-based
-# serial device matches, so the GUI confirms the device with HELLO afterwards.
+# serial device matches, so the GUI checks the HELLO reply and disconnects from
+# anything that isn't a tester (connection.py).
 RPI_USB_VID = 0x2E8A
 
 

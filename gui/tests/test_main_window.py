@@ -63,7 +63,7 @@ def test_replayed_result_is_not_recorded(window, trace_lines, tmp_path):
 
 
 def test_changing_the_pad_map_clears_the_result_and_redraws_the_die(window, trace_lines):
-    feed = window._conn._on_line
+    feed = window._conn._handle_line
     for line in ["ADAPTER aid=0000AA ahw=2 pm=2,3 ins=1 tests=1 dut=1 active=2 state=READY",
                  "PADMAP id=2 pads=64 default=1 active=1 name=1x1 Mezzanine70 v2",
                  "PADMAP id=3 pads=72 default=0 active=0 name=1x0p5",
@@ -90,7 +90,7 @@ def test_dropdown_marks_the_default_and_set_as_default_stores_the_active_map(win
             self.sent.append(command)
 
     window._conn._serial = serial = FakeSerial()
-    feed = window._conn._on_line
+    feed = window._conn._handle_line
     for line in ["ADAPTER aid=0000AA ahw=2 pm=2,3 ins=1 tests=1 dut=1 active=3 state=READY",
                  "PADMAP id=2 pads=64 default=1 active=0 name=1x1 Mezzanine70 v2",
                  "PADMAP id=3 pads=72 default=0 active=1 name=1x0p5",
@@ -122,7 +122,7 @@ def test_set_as_default_stores_the_map_picked_before_the_tester_confirms_it(wind
             self.sent.append(command)
 
     window._conn._serial = serial = FakeSerial()
-    feed = window._conn._on_line
+    feed = window._conn._handle_line
     for line in ["ADAPTER aid=0000AA ahw=2 pm=2,3,5 ins=1 tests=1 dut=1 active=3 state=READY",
                  "PADMAP id=2 pads=64 default=1 active=0 name=1x1 Mezzanine70 v2",
                  "PADMAP id=3 pads=72 default=0 active=1 name=1x0p5",
@@ -156,3 +156,33 @@ def test_app_icon_loads(window):
 
     from bondtest72_gui.app import ICON
     assert not QIcon(str(ICON)).pixmap(64, 64).isNull()
+
+
+def test_fault_is_shown_with_its_action_until_the_tester_leaves_fault(window, trace_lines):
+    feed = window._conn._handle_line
+    window._on_result(trace_result(trace_lines), False)          # viewing an old result
+    feed("EVENT FAULT msg=CONNECTOR_SHORT")
+    assert window._shown is None                                 # back to the live view
+    assert window._banner.text() == "Tester fault"
+    assert "socket" in window._banner_detail.text()
+    feed("EVENT DUT_REMOVED")                                    # any later update keeps it
+    assert window._banner.text() == "Tester fault"
+    feed("EVENT ADAPTER_REMOVED")
+    assert window._banner.text() != "Tester fault"
+
+
+def test_rejected_port_is_not_auto_connected_again(window, monkeypatch):
+    from bondtest72_gui.tester_serial import PortInfo
+    port = PortInfo("/dev/other", "Pico", "")
+    monkeypatch.setattr(mw, "find_tester_ports", lambda: [port])
+    opened = []
+    monkeypatch.setattr(window, "_open_port", lambda device, quiet: opened.append(device))
+    window._port = "/dev/other"
+    window._on_disconnected("not a BondTest72", True)
+    window._poll_ports()
+    assert opened == []
+    monkeypatch.setattr(mw, "find_tester_ports", lambda: [])      # unplugged …
+    window._poll_ports()
+    monkeypatch.setattr(mw, "find_tester_ports", lambda: [port])  # … and back: may be a tester now
+    window._poll_ports()
+    assert opened == ["/dev/other"]

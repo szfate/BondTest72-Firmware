@@ -31,7 +31,13 @@ uv run gui
 ## Using it
 
 - **Connecting.** The app connects to the tester automatically when exactly
-  one is plugged in; otherwise pick the port and press Connect.
+  one is plugged in; otherwise pick the port and press Connect. A device that
+  doesn't answer `HELLO` as a BondTest72 within 5 s is disconnected and not
+  connected to again until it is replugged. If the tester's firmware is older
+  than the app, the status bar says so.
+- **Faults.** When the tester reports a fault, the window switches to the live
+  view and shows what to do (provision, re-seat the adapter, clean the
+  socket, …) until the tester leaves the fault state.
 - **Pad map.** Choose the adapter's pad map in the toolbar. Changing it clears
   the result on screen and redraws the die for the new map. With no tester or
   adapter, the die for pad map 2 (1x1) is shown. A choice lasts until the

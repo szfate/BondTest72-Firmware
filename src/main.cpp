@@ -25,6 +25,11 @@ EepromManager    eepromMgr(eeprom);
 DutDetector      dutDetector(mux, adc);
 TestRunner       testRunner(mux, adc, dutDetector);
 StateMachine     stateMachine(mux, adc, leds, buttons, eepromMgr, dutDetector, testRunner, hostProtocol);
+// Resets the tester if loop() stops running, e.g. a hang or a hard fault.
+// The longest blocking stretch is adapter arrival at boot (EEPROM read
+// retries, self-test, connector sweep), well under a second; a test runs one
+// pad per loop() pass (TestRunner::step).
+constexpr uint32_t WATCHDOG_TIMEOUT_MS = 2000;
 }  // namespace
 
 void setup() {
@@ -40,6 +45,7 @@ void setup() {
     eeprom.begin();
     buttons.begin();
     hostProtocol.begin();
+    rp2040.wdt_begin(WATCHDOG_TIMEOUT_MS);
     stateMachine.begin();
 }
 
@@ -53,6 +59,7 @@ static void heartbeat() {
 }
 
 void loop() {
+    rp2040.wdt_reset();
     heartbeat();
     stateMachine.update();
 }

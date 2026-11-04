@@ -120,13 +120,22 @@ def from_record(record: dict[str, Any]) -> TestResult:
 
 
 def load(path: Path) -> list[TestResult]:
-    """All readable results in a JSONL file, in file order.
+    """All readable results in a JSONL file, in file order. See load_counted()."""
+    return load_counted(path)[0]
+
+
+def load_counted(path: Path) -> tuple[list[TestResult], int]:
+    """All readable results in a JSONL file, in file order, and the number of
+    lines skipped.
 
     Lines that aren't valid JSON or lack required fields are skipped, so one
-    damaged line (e.g. from a crash mid-write) doesn't hide the rest.
+    damaged line (e.g. from a crash mid-write) doesn't hide the rest. Bytes that
+    aren't UTF-8 are decoded as U+FFFD, so they damage only their own line.
+    Raises OSError if the file can't be read.
     """
     results = []
-    with path.open(encoding="utf-8") as f:
+    skipped = 0
+    with path.open(encoding="utf-8", errors="replace") as f:
         for line in f:
             line = line.strip()
             if not line:
@@ -134,8 +143,8 @@ def load(path: Path) -> list[TestResult]:
             try:
                 results.append(from_record(json.loads(line)))
             except (ValueError, KeyError, TypeError):
-                continue
-    return results
+                skipped += 1
+    return results, skipped
 
 
 def _pad_from(record: dict[str, Any]) -> PadResult:

@@ -47,5 +47,5 @@ def test_legend_names_each_fill_and_outline_colour():
 
     QApplication.instance() or QApplication([])
     text = DieLegend().text()
-    for label in ("Good", "Open", "Not tested yet", "Not measured", "Supply", "Ground"):
+    for label in ("Good", "Open", "Not tested", "Not measured", "Supply", "Ground"):
         assert f"&nbsp;{label}" in text

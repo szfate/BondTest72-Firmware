@@ -11,7 +11,6 @@ public:
 
     uint8_t      getDutCount()           const override { return 1; }
     void         selectDut(uint8_t)            override { }  // single-DUT, no-op
-    uint8_t      getPadCount()           const override { return ADAPTER_PIN_COUNT; }
     AdapterHardware getAdapterHardware() const override { return AdapterHardware::Mezzanine70; }
     AdapterPinout getPinout()            const override { return AdapterPinout::Mezzanine70; }
     uint8_t      channelForPin(uint8_t adapterPin) const override { return adapterPin - 1; }

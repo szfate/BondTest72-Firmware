@@ -21,17 +21,16 @@ The tester measures each die pad with a Kelvin resistance sweep. The pad under t
       reference pin ──────┴──→ tester GND return (Bus::B)
 ```
 
-The sweep runs **reverse-only** in the current build (`MEASURE_DIRECTIONS = REVERSE_ONLY` in `src/test/result.h`): the forward direction charges the adapter-side bypass cap to ~VCC and is the trigger sequence for the CH446X latch-up (see `src/hal/kelvin.cpp`). Forward is kept available for root-cause isolation.
+The measured directions are set per pad map (`PadMap::directions` in `src/test/pad_map.h`). Pad maps for DUTs with bypass caps measure **reverse only**, so the adapter-side bypass cap is never charged; capless DUTs (MOSB) measure both directions.
 
 ### Test strategies
 
 Each pad map is a flat list of per-pad test cases — every pad is measured independently against its own reference pin (there is no neighbour-ring concept):
 
-1. **STANDARD** — most IO pads. One reading per pullup level per measured direction (3 reverse readings today).
+1. **STANDARD** — most IO pads. One reading per pullup level per measured direction (3 readings for a reverse-only pad map, 6 for both directions).
 2. **CAP_SENSE** — pads with a real bypass/decoupling cap (VDDIO/VDD_CORE/PWR_AUX) that can't settle at 280k/27.4k (τ = R·C). Uses only the 2.49k level and samples a 5-point charging curve; classification uses the final (most-settled) sample.
-3. **DISCHARGE** — prep step around CAP_SENSE pads: shorts pad + return to GND to drain the cap, no result recorded.
 
-Before every reading the pad and its return are grounded to a known baseline, and the driven node is drained again before the mux releases — the order is safety-critical and doubles as the CH446X latch-up mitigation (`groundAndDischarge`/`drainAndRelease` in `src/hal/kelvin.cpp`).
+Before every reading the pad and its return are grounded to a known baseline, and the driven node is drained again before the mux releases — the order is defence in depth against CH446X latch-up, which the board's negative VEE keeps out of reach (`groundAndDischarge`/`drainAndRelease` in `src/hal/kelvin.cpp`).
 
 ---
 
@@ -76,7 +75,7 @@ The adapter board is specific to a die form factor (e.g. 1×0.5, 1×1) and conne
 | Mezzanine70 r1 | COB v1  | 1 | 1x1   | Early die samples with an unconnected trace |
 | Mezzanine70 r2 | 1x1 v2+ | 2 | 1x1   | Fixed COB boards |
 | Mezzanine70 r2 | 1x0p5       | 3 | 1x0p5 | First 1x0p5 die adapter |
-| Mezzanine70 r2 | MOSB | 4 | 1x1 ring | Unique pinout; single GND; no bypass caps — VDD pad via STANDARD IO sense; presence via VDD↔GND diode |
+| Mezzanine70 r2 | MOSB | 4 | 1x1 ring | Unique pinout; single GND; no bypass caps, both directions measured; VDD pads untested (no DC path to GND or IO); presence via VDD↔GND diode |
 | Mezzanine70 r2 | 0p5x1       | 5 | 0p5x1 | 0.5×1 die orientation; mirror counterpart of 1x0p5 |
 
 Hardware IDs (`ahw` / EEPROM byte 2): `0x01` = Mezzanine70 r1, `0x02` = Mezzanine70 r2. The r2 board is identical except the onboard self-test diode is replaced with a 1 kΩ precision resistor, so `selfTest()` checks measured resistance instead of diode asymmetry.
@@ -211,37 +210,15 @@ ERROR code=<uint> msg=<string>
 
 ### Error codes
 
-| Code | Name | Description |
-|------|------|-------------|
-| 1 | NO_ADAPTER | No adapter detected |
-| 2 | BUSY | Tester busy (testing or scanning) |
-| 3 | UNKNOWN_PADMAP | Pad map ID not found |
-| 4 | PROVISION_FAILED | EEPROM write failed |
-| 5 | NOT_IMPLEMENTED | Command not implemented |
-| 6 | MISSING_FIELD | Required PROVISION field omitted |
-| 7 | ADAPTER_NOT_PROVISIONED | Adapter EEPROM present but blank |
+`ERROR` lines carry a numeric `code=` and a `msg=` name. The full list is in [docs/BONDTEST72_HOST_PROTOCOL.md — Error Responses](docs/BONDTEST72_HOST_PROTOCOL.md#error-responses).
 
 ---
 
 ## Adapter EEPROM
 
-Each adapter carries an AT21CS01 EEPROM that stores lifetime and configuration data. The firmware reads this on adapter insertion and writes back counters after each test.
+Each adapter carries an AT21CS01 EEPROM with a 36-byte, CRC-protected record: hardware ID, supported pad maps (the first is the default), designed lifespan, manufacture date, and the insertion and test counters. The firmware reads it when an adapter is inserted and writes the counters back after each test. When the insertion count passes the designed lifespan, the adapter is marked end-of-life and its ID LED lights.
 
-| Offset | Size | Field |
-|--------|------|-------|
-| 0 | 2 | Magic: `{ 0xB7, 0x72 }` |
-| 2 | 1 | `adapter_hardware` (0x01 = Mezzanine70 r1, 0x02 = Mezzanine70 r2) |
-| 3 | 1 | `rfu` (reserved, write 0xFF; earmarked as `layout_version` if a second header layout ever exists) |
-| 4 | 4 | `padmap_ids` (0xFF-terminated list, up to 4 IDs; the first usable entry is the default pad map — `SET_DEFAULT_PADMAP` reorders it) |
-| 8 | 4 | reserved (all zeros) |
-| 12 | 4 | `designed_lifespan` — max insertions before EOL |
-| 16 | 4 | `date_of_manufacture` — YYYYMMDD as uint32 (e.g. 20260101) |
-| 20 | 4 | `insertion_count` — DUT insertions (wear metric) |
-| 24 | 4 | `test_count` — completed test runs |
-| 28 | 4 | `eol_reached` (0x00000000 = ok, 0xFFFFFFFF = EOL) |
-| 32 | 4 | CRC-32 over bytes 0–31 |
-
-`insertion_count` increments on each DUT absent → present transition. When it exceeds the `designed_lifespan` for the adapter model the firmware sets `eol_reached` and drives the ID LED on the adapter board.
+Byte layout, CRC and the versioning rules: [docs/ARCHITECTURE.md — AT21CS01 EEPROM Layout](docs/ARCHITECTURE.md#at21cs01-eeprom-layout).
 
 ---
 
