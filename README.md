@@ -64,9 +64,9 @@ The adapter board is specific to a die form factor (e.g. 1×0.5, 1×1) and conne
 
 | Bus | GPIO | ADC | Role |
 |-----|------|-----|------|
-| COM_D | GP26 | ADC0 | Not sampled by the test path — available for debug tooling |
-| COM_A | GP27 | ADC1 | Kelvin sense — the production measurement input |
-| COM_C | GP28 | ADC2 | Not sampled by the test path — available for debug tooling |
+| COM_D | GP26 | ADC0 | Unused |
+| COM_A | GP27 | ADC1 | Kelvin sense — the measurement input |
+| COM_C | GP28 | ADC2 | Unused |
 
 ### Known adapters
 
@@ -75,8 +75,9 @@ The adapter board is specific to a die form factor (e.g. 1×0.5, 1×1) and conne
 | Mezzanine70 r1 | COB v1  | 1 | 1x1   | Early die samples with an unconnected trace |
 | Mezzanine70 r2 | 1x1 v2+ | 2 | 1x1   | Fixed COB boards |
 | Mezzanine70 r2 | 1x0p5       | 3 | 1x0p5 | First 1x0p5 die adapter |
-| Mezzanine70 r2 | MOSB | 4 | 1x1 ring | Unique pinout; single GND; no bypass caps, both directions measured; VDD pads untested (no DC path to GND or IO); presence via VDD↔GND diode |
-| Mezzanine70 r2 | 0p5x1       | 5 | 0p5x1 | 0.5×1 die orientation; mirror counterpart of 1x0p5 |
+| Mezzanine70 r2 | MOSB | 4 | G801-MOSB | Only for the MOSB die and board design |
+| Mezzanine70 r2 | 0p5x1       | 5 | 0p5x1 | |
+| Mezzanine70 r2 | TQVA | 6 | G801-TQVA | Only for the TQVA die and board design |
 
 Hardware IDs (`ahw` / EEPROM byte 2): `0x01` = Mezzanine70 r1, `0x02` = Mezzanine70 r2. The r2 board is identical except the onboard self-test diode is replaced with a 1 kΩ precision resistor, so `selfTest()` checks measured resistance instead of diode asymmetry.
 
@@ -108,24 +109,24 @@ Adapter liveness and DUT polling are folded into `StateMachine::update()` — th
 ### State machine
 
 ```
-BOOT ──────────────────────────────────────────────► FAULT
-  │ self-test ok                                       ▲
-  ▼                                                    │ mux/ADC error,
-NO_ADAPTER ◄──────────────────────────┐               │ unknown adapter,
-  │ adapter detected                  │               │ blank EEPROM
-  ▼                                   │ adapter       │
-ADAPTER_DETECTED ──EOL reached──► EOL_ADAPTER          │
-  │ DUT detected                      │ removed       │
-  ▼                                   │               │
-READY ──── button / RUN cmd ──► TESTING ──────────────┘
-  ▲  \                              │
-  │   \─ DUT inserted backwards ─► WRONG_ORIENTATION
-  │ new DUT detected                │
-  │ (clears result LEDs)            ▼
-  └──────────────────────────  PASS / FAIL
+NO_ADAPTER ◄──────── adapter removed (from any state; aborts a running test)
+  │ adapter inserted
+  ▼
+adapter check ──── fails ─────────────────────────► FAULT
+  │ ok        └─── end of life ───────────────────► EOL_ADAPTER
+  ▼
+ADAPTER_DETECTED ◄──────── DUT removed ─────────┐
+  │ DUT inserted                                │
+  ├──── backwards ──────► WRONG_ORIENTATION ────┘
+  ▼
+READY ──── button / RUN ───► TESTING ───► PASS / FAIL
+  ▲                                           │
+  └──────────── next DUT inserted ────────────┘
 ```
 
-Result LEDs stay lit after the DUT is removed. They clear only when the next DUT is detected.
+- **FAULT** means the adapter can't be used: blank EEPROM (not provisioned), setup or self-test failed, a connector pin shorted to GND, or an EEPROM write failed. `EVENT FAULT msg=` says which. The tester leaves FAULT when the adapter is removed or a `PROVISION` succeeds.
+- **EOL_ADAPTER** is also entered when a DUT insertion uses up the adapter's lifespan.
+- Result LEDs stay lit after the DUT is removed. They clear only when the next DUT is detected.
 
 ### LED states
 
@@ -158,7 +159,7 @@ Hold the BOOTSEL button on the Pico 2 while connecting USB to enter the bootload
 
 ## Host Protocol
 
-Line-oriented text over USB CDC, 115200 baud. All messages with arguments use `key=value` pairs. Commands are sent from host to tester; events and results are streamed back.
+Line-oriented text over USB CDC, 115200 baud. All messages with arguments use `key=value` pairs. Commands are sent from host to tester; events and results are streamed back. The full reference — every reply, event, error code, and which commands each state accepts — is [docs/BONDTEST72_HOST_PROTOCOL.md](docs/BONDTEST72_HOST_PROTOCOL.md).
 
 ### Commands (host → tester)
 
@@ -173,52 +174,21 @@ Line-oriented text over USB CDC, 115200 baud. All messages with arguments use `k
 | `SET_DEFAULT_PADMAP id=<uint>` | Store a pad map as the adapter's default, and select it |
 | `PROVISION hw=<uint> padmap=<uint>[,<uint>...] lifespan=<uint> date=<YYYYMMDD> [ins=<uint>] [tests=<uint>] [eol=<0\|1>]` | Write adapter EEPROM (factory use). Counters default to 0 when omitted |
 
-### Responses (tester → host)
-
-```
-HELLO name=<string> build=<string> uid=<hex16> proto=<uint>
-
-ADAPTER aid=<hex16> ahw=<uint> pm=<uint>[,<uint>...] active=<uint> lifespan=<uint> mfg_date=<YYYYMMDD> ins=<uint> tests=<uint> eol=<0|1> dut=<0|1> state=<string>
-
-SLOT slot=<uint> present=<0|1> tested=<0|1>          # sent before that slot's PAD lines
-
-PAD slot=<uint> apin=<uint> dp=<uint> type=<IO|VDDIO|VDD_CORE|PWR_AUX|GND> method=STD_REV result=<GOOD|OPEN> rr=<f,f,f> vr=<f,f,f>
-PAD slot=<uint> apin=<uint> dp=<uint> type=<IO|VDDIO|VDD_CORE|PWR_AUX|GND> method=CAP_REV result=<GOOD|OPEN> vrs=<f,f,f,f,f>
-
-# method= encodes which direction group(s) the line carries:
-#   STD / CAP       both directions (rf= + rr= / vfs= + vrs=)
-#   STD_FW / CAP_FW forward only (rf= / vfs=)
-#   STD_REV / CAP_REV reverse only (rr= / vrs=)
-# Directions are set per pad map; most are reverse-only (STD_REV / CAP_REV).
-# Unmeasured groups are never sent as zeros.
-
-SUMMARY outcome=<PASS|FAIL> good=<uint> tested=<uint> [fail_reason=DUT_REMOVED]
-
-EVENT ADAPTER_DETECTED aid=<hex16> ahw=<uint> pm=<uint>[,<uint>...] active=<uint>
-EVENT ADAPTER_REMOVED
-EVENT DUT_INSERTED
-EVENT DUT_REMOVED
-EVENT TEST_START aid=<hex16> ahw=<uint> ins=<uint> tests=<uint> pm=<uint>[,<uint>...] active=<uint> current_list_ua=<f,f,f> [max_bond_r_ohms=<float>] [cap_time_list_us=<uint,...>]
-EVENT EOL_WARNING ins=<uint>
-EVENT WRONG_ORIENTATION
-EVENT FAULT msg=<string>
-
-OK PROVISION
-
-ERROR code=<uint> msg=<string>
-```
-
-### Error codes
-
-`ERROR` lines carry a numeric `code=` and a `msg=` name. The full list is in [docs/BONDTEST72_HOST_PROTOCOL.md — Error Responses](docs/BONDTEST72_HOST_PROTOCOL.md#error-responses).
+While a test runs, `HELLO`, `GET_ADAPTER` and `LIST_PADMAPS` are answered; other commands get `ERROR msg=BUSY`. Removing the adapter mid-test aborts the test with `EVENT ADAPTER_REMOVED` and no `SUMMARY`.
 
 ---
 
 ## Adapter EEPROM
 
-Each adapter carries an AT21CS01 EEPROM with a 36-byte, CRC-protected record: hardware ID, supported pad maps (the first is the default), designed lifespan, manufacture date, and the insertion and test counters. The firmware reads it when an adapter is inserted and writes the counters back after each test. When the insertion count passes the designed lifespan, the adapter is marked end-of-life and its ID LED lights.
+Each adapter carries an AT21CS01 EEPROM with a 36-byte, CRC-protected record: hardware ID, supported pad maps (the first is the default), designed lifespan, manufacture date, and the insertion and test counters. The firmware reads it when an adapter is inserted and writes the counters back after each test. When the insertion count passes the designed lifespan, the adapter is marked end-of-life and the EOL LED on the adapter blinks.
 
 Byte layout, CRC and the versioning rules: [docs/ARCHITECTURE.md — AT21CS01 EEPROM Layout](docs/ARCHITECTURE.md#at21cs01-eeprom-layout).
+
+---
+
+## GUI
+
+Desktop app for running tests and viewing results: die drawing, per-pad table, charts and a results history. See [gui/README.md](gui/README.md).
 
 ---
 
@@ -247,9 +217,12 @@ docs/
 ├── DUT_PADMAP_1X1.md       pad map — 1x1 die (Mezzanine70)
 ├── DUT_PADMAP_1X0P5.md     pad map — 1x0p5 die
 ├── DUT_PADMAP_0P5X1.md     pad map — 0p5x1 die
-├── DUT_PADMAP_MOSB.md      pad map — MOSB die (no bypass caps)
+├── DUT_PADMAP_MOSB.md      pad map — G801-MOSB die
+├── DUT_PADMAP_TQVA.md      pad map — G801-TQVA die
+├── RESULTS_JSONL.md      results file format (GUI and factory tool)
 ├── GLOSSARY.md           shared vocabulary
 └── RP2350 PINMAP.md      MCU GPIO assignments
+gui/                      desktop GUI (PySide6)
 tools/                    host-side Python scripts
 ```
 

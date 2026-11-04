@@ -189,13 +189,9 @@ Leave blank until Phase 3 hardware calibration.
 
 - Die dimensions: 1.94 mm × 5.12 mm (N/S width × E/W height)
 - 56 IO pads (`io_0`–`io_55`, real names TBD from die docs) + 8 VCC + 8 GND = 72 pads
-- All 8 VCC pads carry bypass caps → CAP_SENSE strategy.
-  `MeasureDirections::BOTH` enabled 2026-09-15 — forward drive on bypass-capped
-  VDD pads carries the CH446X latch-up trigger risk documented in pad_map.h;
-  watch for it on the bench (REVERSE_ONLY was the conservative default)
+- All 8 VCC pads carry bypass caps → CAP_SENSE strategy, measured
+  `REVERSE_ONLY` (see `PadMap::directions` in pad_map.h)
 - All 8 VCC cases are currently labelled `VDDIO`; relabel to VDD_CORE / PWR_AUX per
   the die docs when the rail breakdown is known
 - 6 GND pads with individual adapter pins; die pads 3 and 40 are bonded to the
   DUT GND plane only
-- Mirror counterpart of the 1x0p5 map (pad map 3): same 72-pad ring shape
-  (8 GND+VDD pairs + 56 IO), different pinout
