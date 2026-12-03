@@ -172,9 +172,10 @@ Line-oriented text over USB CDC, 115200 baud. All messages with arguments use `k
 | `LIST_PADMAPS` | List the built-in pad maps usable with the connected adapter |
 | `SET_PADMAP id=<uint>` | Select the pad map for this adapter session |
 | `SET_DEFAULT_PADMAP id=<uint>` | Store a pad map as the adapter's default, and select it |
+| `SET_BUTTON enabled=<0\|1>` | Enable or disable the START button (not stored; re-enabled on reset or when the host closes the port). Presses while disabled send `EVENT BUTTON_IGNORED` |
 | `PROVISION hw=<uint> padmap=<uint>[,<uint>...] lifespan=<uint> date=<YYYYMMDD> [ins=<uint>] [tests=<uint>] [eol=<0\|1>]` | Write adapter EEPROM (factory use). Counters default to 0 when omitted |
 
-While a test runs, `HELLO`, `GET_ADAPTER` and `LIST_PADMAPS` are answered; other commands get `ERROR msg=BUSY`. Removing the adapter mid-test aborts the test with `EVENT ADAPTER_REMOVED` and no `SUMMARY`.
+While a test runs, `HELLO`, `GET_ADAPTER`, `LIST_PADMAPS` and `SET_BUTTON` are answered; other commands get `ERROR msg=BUSY`. Removing the adapter mid-test aborts the test with `EVENT ADAPTER_REMOVED` and no `SUMMARY`.
 
 ---
 

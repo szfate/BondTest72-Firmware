@@ -71,10 +71,16 @@ void StateMachine::update() {
     pollDut(now);
     // Consumed unconditionally every cycle (NOT inside pollDut — startPressed()
     // is a consume-on-read latch, and gating it would let a press during a test
-    // linger and fire a surprise test right after PASS). tryStartTest() no-ops
-    // outside READY/PASS/FAIL on its own.
-    if (_buttons.startPressed())
-        tryStartTest();
+    // linger and fire a surprise test right after PASS, or a press made while
+    // the host had the button disabled fire once it is re-enabled).
+    // tryStartTest() no-ops outside READY/PASS/FAIL on its own.
+    if (_buttons.startPressed()) {
+        if (_buttonEnabled)
+            tryStartTest();
+        else
+            _hostProtocol.sendButtonIgnored();
+    }
+    pollHostLink(now);
     pollAdapterInsertion(now);
 
     _ledManager.update(_state);
@@ -95,6 +101,22 @@ void StateMachine::pollAdapterLiveness(uint32_t now) {
     // Keep the EOL LED blinking even after the adapter is rejected so the operator sees the warning
     if (_state == State::EOL_ADAPTER && _adapter)
         _adapter->tickEolLed();
+}
+
+// A host that disabled the button and then closed the port (or crashed, or
+// was unplugged) must not leave the operator with a dead START button, so the
+// button comes back when the host goes away. Only armed if the host had DTR
+// asserted when it disabled the button: one that never asserts DTR always
+// reads as disconnected, and would otherwise get its setting undone at once.
+void StateMachine::pollHostLink(uint32_t now) {
+    if (_buttonEnabled || !_buttonReenableOnClose) return;
+    if (now - _lastHostLinkPoll < HOST_LINK_POLL_INTERVAL_MS) return;
+    _lastHostLinkPoll = now;
+    if (!_hostProtocol.hostConnected()) {
+        _buttonEnabled = true;
+        _buttonReenableOnClose = false;
+        LOG_I("host closed the port, START button re-enabled");
+    }
 }
 
 void StateMachine::pollDut(uint32_t now) {
@@ -262,24 +284,26 @@ void StateMachine::handleDutEvent(DutEvent ev) {
 // test is running — including WRONG_ORIENTATION, since picking the wrong map
 // is itself a common cause of a "flipped" reading. Never during TESTING: a
 // mid-test swap would invalidate the result's pad labels. A command refused
-// during TESTING is answered BUSY rather than WRONG_STATE.
+// during TESTING is answered BUSY rather than WRONG_STATE. SET_BUTTON is valid
+// everywhere, TESTING included: it only decides what the next press does.
 constexpr uint16_t cmdBit(HostCommand c) { return 1u << static_cast<uint8_t>(c); }
 
 static constexpr uint16_t CMD_QUERIES  = cmdBit(HostCommand::HELLO) | cmdBit(HostCommand::GET_ADAPTER) |
                                          cmdBit(HostCommand::LIST_PADMAPS);
+static constexpr uint16_t CMD_ANY      = CMD_QUERIES | cmdBit(HostCommand::SET_BUTTON);
 static constexpr uint16_t CMD_PADMAP   = cmdBit(HostCommand::SET_PADMAP) | cmdBit(HostCommand::SET_DEFAULT_PADMAP);
 
 static constexpr uint16_t CMD_MASK[static_cast<uint8_t>(State::COUNT)] = {
-    /* NO_ADAPTER        */ CMD_QUERIES | cmdBit(HostCommand::PROVISION),
-    /* EOL_ADAPTER       */ CMD_QUERIES | cmdBit(HostCommand::PROVISION),
-    /* ADAPTER_DETECTED  */ CMD_QUERIES | CMD_PADMAP | cmdBit(HostCommand::GET_RESULTS) | cmdBit(HostCommand::PROVISION),
-    /* READY             */ CMD_QUERIES | CMD_PADMAP | cmdBit(HostCommand::RUN) | cmdBit(HostCommand::GET_RESULTS) |
+    /* NO_ADAPTER        */ CMD_ANY | cmdBit(HostCommand::PROVISION),
+    /* EOL_ADAPTER       */ CMD_ANY | cmdBit(HostCommand::PROVISION),
+    /* ADAPTER_DETECTED  */ CMD_ANY | CMD_PADMAP | cmdBit(HostCommand::GET_RESULTS) | cmdBit(HostCommand::PROVISION),
+    /* READY             */ CMD_ANY | CMD_PADMAP | cmdBit(HostCommand::RUN) | cmdBit(HostCommand::GET_RESULTS) |
                             cmdBit(HostCommand::PROVISION),
-    /* WRONG_ORIENTATION */ CMD_QUERIES | CMD_PADMAP,
-    /* TESTING           */ CMD_QUERIES,
-    /* PASS              */ CMD_QUERIES | CMD_PADMAP | cmdBit(HostCommand::RUN) | cmdBit(HostCommand::GET_RESULTS),
-    /* FAIL              */ CMD_QUERIES | CMD_PADMAP | cmdBit(HostCommand::RUN) | cmdBit(HostCommand::GET_RESULTS),
-    /* FAULT             */ CMD_QUERIES | cmdBit(HostCommand::PROVISION),
+    /* WRONG_ORIENTATION */ CMD_ANY | CMD_PADMAP,
+    /* TESTING           */ CMD_ANY,
+    /* PASS              */ CMD_ANY | CMD_PADMAP | cmdBit(HostCommand::RUN) | cmdBit(HostCommand::GET_RESULTS),
+    /* FAIL              */ CMD_ANY | CMD_PADMAP | cmdBit(HostCommand::RUN) | cmdBit(HostCommand::GET_RESULTS),
+    /* FAULT             */ CMD_ANY | cmdBit(HostCommand::PROVISION),
 };
 
 void StateMachine::handleCommand(HostCommand cmd) {
@@ -359,11 +383,15 @@ void StateMachine::handleCommand(HostCommand cmd) {
                     _eepromData.testCount,
                     _eepromData.eolReached == EepromData::EOL_REACHED,
                     _dutDetector.dutPresent(),
-                    stateName(_state));
+                    stateName(_state),
+                    _buttonEnabled);
             }
             break;
         case HostCommand::HELLO:
-            _hostProtocol.sendHello();
+            _hostProtocol.sendHello(_buttonEnabled);
+            break;
+        case HostCommand::SET_BUTTON:
+            handleSetButton();
             break;
         case HostCommand::NONE:
             break;
@@ -371,6 +399,24 @@ void StateMachine::handleCommand(HostCommand cmd) {
 }
 
 // ——————————————————————————————————————————————————————————————————————————
+
+// Not stored: the button comes back enabled after a reset, and when the host
+// closes the port (pollHostLink).
+void StateMachine::handleSetButton() {
+    const uint8_t arg = _hostProtocol.buttonEnabledArg();
+    if (arg == HostProtocol::BUTTON_ARG_MISSING) {
+        _hostProtocol.sendError(ErrorCode::MISSING_FIELD, "MISSING_ENABLED");
+        return;
+    }
+    if (arg == HostProtocol::BUTTON_ARG_INVALID) {
+        _hostProtocol.sendError(ErrorCode::INVALID_FIELD, "INVALID_ENABLED");
+        return;
+    }
+    _buttonEnabled = arg == 1;
+    _buttonReenableOnClose = !_buttonEnabled && _hostProtocol.hostConnected();
+    LOG_I("START button %s by host", _buttonEnabled ? "enabled" : "disabled");
+    _hostProtocol.sendOk(_buttonEnabled ? "SET_BUTTON enabled=1" : "SET_BUTTON enabled=0");
+}
 
 // Why there is no usable adapter: a present-but-blank EEPROM needs PROVISION,
 // which is a different fix for the user than plugging an adapter in.

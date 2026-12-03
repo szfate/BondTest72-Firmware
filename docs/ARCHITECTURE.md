@@ -443,6 +443,7 @@ GET_RESULTS                      re-send last result set
 LIST_PADMAPS                     list pad maps usable with the connected adapter
 SET_PADMAP id=<uint>             select active pad map for this adapter session
 SET_DEFAULT_PADMAP id=<uint>     store pad map as the adapter's default, and select it
+SET_BUTTON enabled=<0|1>         enable/disable START button (RAM only; re-enabled on reset or host port close)
 PROVISION hw=<uint> padmap=<uint>[,<uint>...] lifespan=<uint> date=<YYYYMMDD>  write adapter EEPROM (factory use)
 ```
 
@@ -456,9 +457,10 @@ EVENT DUT_REMOVED
 EVENT TEST_START aid=<hex16> ahw=<uint> ins=<uint> tests=<uint> pm=<uint>[,<uint>...] active=<uint> current_list_ua=<f,f,f> [max_bond_r_ohms=<float>] [cap_time_list_us=<uint,...>]
 EVENT EOL_WARNING ins=<uint>
 EVENT WRONG_ORIENTATION
+EVENT BUTTON_IGNORED                                  # START pressed while the host has it disabled
 EVENT FAULT msg=<string>
 
-ADAPTER aid=<hex16> ahw=<uint> pm=<uint>[,<uint>...] active=<uint> lifespan=<uint> mfg_date=<YYYYMMDD> ins=<uint> tests=<uint> eol=<0|1> dut=<0|1> state=<string>
+ADAPTER aid=<hex16> ahw=<uint> pm=<uint>[,<uint>...] active=<uint> lifespan=<uint> mfg_date=<YYYYMMDD> ins=<uint> tests=<uint> eol=<0|1> dut=<0|1> state=<string> button=<0|1>
 
 SLOT slot=<uint> present=<0|1> tested=<0|1>          # sent before that slot's PAD lines
 
@@ -468,6 +470,7 @@ PAD slot=<uint> apin=<uint> dp=<uint> type=<IO|VDDIO|VDD_CORE|PWR_AUX|GND> metho
 SUMMARY outcome=<PASS|FAIL> good=<uint> tested=<uint> [fail_reason=DUT_REMOVED]
 
 OK PROVISION
+OK SET_BUTTON enabled=<0|1>
 
 ERROR code=<uint> msg=<string>
 ```

@@ -18,6 +18,7 @@ All communication is plain ASCII. The host sends commands (uppercase), the teste
 | 2 | `LIST_PADMAPS`, `SET_DEFAULT_PADMAP`; `SET_PADMAP` replies `OK` and checks adapter compatibility; `active=` on `ADAPTER`, `EVENT ADAPTER_DETECTED` and `EVENT TEST_START`; `state=` on `ADAPTER`; `type=` on `PAD` |
 | 3 | `PROVISION` fields are validated and rejected with `ERROR code=11 msg=INVALID_<FIELD>`; over-long lines are answered with `ERROR code=12 msg=LINE_TOO_LONG` instead of being run truncated; `GET_RESULTS` with no result is answered with `ERROR code=13 msg=NO_RESULTS` instead of silence |
 | 4 | Commands are read during a test: queries are answered, anything else gets `ERROR code=2 msg=BUSY` (earlier versions queued it until the test ended); removing the adapter mid-test ends the test with `EVENT ADAPTER_REMOVED` and no `SUMMARY` |
+| 5 | `SET_BUTTON` enables or disables the START button; `EVENT BUTTON_IGNORED` on a press while it is disabled; `button=` on `HELLO` and `ADAPTER` |
 
 New fields may be added to existing lines without a version bump, so parsers must ignore keys they don't know.
 
@@ -43,7 +44,7 @@ Identify the tester. Valid in any state.
 
 **Response:**
 ```
-HELLO name=<name> build=<build> uid=<uid> proto=<n>
+HELLO name=<name> build=<build> uid=<uid> proto=<n> button=<0|1>
 ```
 
 | Field | Type | Description |
@@ -52,6 +53,7 @@ HELLO name=<name> build=<build> uid=<uid> proto=<n>
 | `build` | string | Commit date and short hash, e.g. `2026-06-03-74fb8fd` |
 | `uid` | string | 16-char hex unique board ID (RP2350 OTP) |
 | `proto` | uint8 | Protocol version (see [Protocol version](#protocol-version)). Absent on version 1 firmware |
+| `button` | 0 or 1 | START button enabled (see [`SET_BUTTON`](#set_button)). Absent before version 5 |
 
 Recommended: send `HELLO` immediately after opening the serial port to verify the connected device and obtain firmware version.
 
@@ -77,7 +79,7 @@ Retrieve adapter information. Requires an adapter to be connected.
 
 **Response (success):**
 ```
-ADAPTER aid=<adapter_uid> ahw=<hw> pm=<uint>[,<uint>...] active=<uint> lifespan=<n> mfg_date=<n> ins=<n> tests=<n> eol=<0|1> dut=<0|1> state=<state>
+ADAPTER aid=<adapter_uid> ahw=<hw> pm=<uint>[,<uint>...] active=<uint> lifespan=<n> mfg_date=<n> ins=<n> tests=<n> eol=<0|1> dut=<0|1> state=<state> button=<0|1>
 ```
 
 | Field | Type | Description |
@@ -93,6 +95,7 @@ ADAPTER aid=<adapter_uid> ahw=<hw> pm=<uint>[,<uint>...] active=<uint> lifespan=
 | `eol` | 0 or 1 | End-of-life reached |
 | `dut` | 0 or 1 | DUT currently present on adapter |
 | `state` | string | Current tester state, one of the names in [State Machine](#state-machine) (e.g. `READY`, `PASS`) |
+| `button` | 0 or 1 | START button enabled (see [`SET_BUTTON`](#set_button)) |
 
 **Response (error):** `ERROR code=1 msg=NO_ADAPTER`, or `ERROR code=7 msg=ADAPTER_NOT_PROVISIONED` if the EEPROM is present but blank
 
@@ -151,6 +154,24 @@ Store a pad map as the adapter's default and activate it. Same states and checks
 The ID is moved to the front of the adapter EEPROM's padmap list; the other entries keep their order (the last one is dropped if the list was already full). Counters are preserved. The EEPROM is not rewritten if the ID is already the default. After the write, the pad map is activated exactly as with `SET_PADMAP`.
 
 **Response (error):** as `SET_PADMAP`. If the EEPROM write fails, the tester sends `EVENT FAULT msg=EEPROM_WRITE_FAILED` and enters `FAULT` instead of replying `OK`.
+
+---
+
+### `SET_BUTTON`
+
+Enable or disable the START button, so that only the host starts tests. Valid in any state, including `TESTING`. `RUN` works either way.
+
+**Request:** `SET_BUTTON enabled=<0|1>`
+
+**Response (success):** `OK SET_BUTTON enabled=<0|1>`
+
+**Response (error):** `ERROR code=6 msg=MISSING_ENABLED` if `enabled=` is omitted; `ERROR code=11 msg=INVALID_ENABLED` if it is not `0` or `1`.
+
+While the button is disabled, each press sends [`EVENT BUTTON_IGNORED`](#event-button_ignored) and does nothing else, in every state. A press made while it is disabled is never carried over: re-enabling the button does not start a test.
+
+The setting is not stored. The button is enabled again:
+- after the tester resets or is power-cycled;
+- when the host that disabled it closes the serial port, crashes or is unplugged (USB CDC DTR drops), so a lost host can't leave the operator with a dead button. This only works for hosts that assert DTR while the port is open, as pyserial does by default. If DTR was not asserted when `SET_BUTTON enabled=0` arrived, the button stays disabled until `SET_BUTTON enabled=1` or a reset.
 
 ---
 
@@ -280,6 +301,16 @@ EVENT WRONG_ORIENTATION
 
 ---
 
+### `EVENT BUTTON_IGNORED`
+
+Sent for each START button press while the host has the button disabled (see [`SET_BUTTON`](#set_button)), in any state. The press has no other effect.
+
+```
+EVENT BUTTON_IGNORED
+```
+
+---
+
 ### `EVENT FAULT`
 
 Sent on internal faults. The tester stays in `FAULT` until the adapter is removed or re-provisioned.
@@ -365,16 +396,16 @@ ERROR code=<code> msg=<message>
 | Code | Name | Description |
 |------|------|-------------|
 | 1 | `NO_ADAPTER` | No adapter PCB is connected |
-| 2 | `BUSY` | A test is running; only the queries `HELLO`, `GET_ADAPTER` and `LIST_PADMAPS` are answered until it ends |
+| 2 | `BUSY` | A test is running; only the queries `HELLO`, `GET_ADAPTER` and `LIST_PADMAPS`, and `SET_BUTTON`, are answered until it ends |
 | 3 | `UNKNOWN_PADMAP` | The requested pad map ID is not available |
 | 4 | `PROVISION_FAILED` | EEPROM provisioning failed |
 | 5 | `NOT_IMPLEMENTED` | Feature not yet implemented |
-| 6 | `MISSING_FIELD` | Required PROVISION field omitted (msg=MISSING_HW, MISSING_PADMAP, MISSING_LIFESPAN, or MISSING_DATE) |
+| 6 | `MISSING_FIELD` | Required field omitted: PROVISION (msg=MISSING_HW, MISSING_PADMAP, MISSING_LIFESPAN, or MISSING_DATE) or SET_BUTTON (msg=MISSING_ENABLED) |
 | 7 | `ADAPTER_NOT_PROVISIONED` | Adapter EEPROM chip present but blank — needs PROVISION before use |
 | 8 | `WRONG_STATE` | Command not valid in the tester's current state (msg = current state name; see the per-state table below) |
 | 9 | `EEPROM_WRITE_FAILED` | **Reserved** — never emitted. A runtime flush that fails even after write-verify + one retry now escalates to `EVENT FAULT msg=EEPROM_WRITE_FAILED` and the FAULT state instead |
 | 10 | `PADMAP_INCOMPATIBLE` | The pad map exists but is written for a different adapter pinout |
-| 11 | `INVALID_FIELD` | A PROVISION field is malformed or out of range (msg=INVALID_HW, INVALID_PADMAP, INVALID_LIFESPAN, INVALID_DATE, INVALID_INS, INVALID_TESTS or INVALID_EOL) |
+| 11 | `INVALID_FIELD` | A field is malformed or out of range: PROVISION (msg=INVALID_HW, INVALID_PADMAP, INVALID_LIFESPAN, INVALID_DATE, INVALID_INS, INVALID_TESTS or INVALID_EOL) or SET_BUTTON (msg=INVALID_ENABLED) |
 | 12 | `LINE_TOO_LONG` | The command line exceeded 255 characters and was discarded without being run |
 | 13 | `NO_RESULTS` | `GET_RESULTS` with no test run since the adapter was detected |
 
@@ -397,7 +428,7 @@ The tester operates as a state machine. Some commands are only valid in certain 
   any ──fault──▸ FAULT
 ```
 
-Every state also accepts the queries `HELLO`, `GET_ADAPTER` and `LIST_PADMAPS`.
+Every state also accepts the queries `HELLO`, `GET_ADAPTER` and `LIST_PADMAPS`, and `SET_BUTTON`.
 
 | State | Valid commands (besides the queries) |
 |-------|---------------|
@@ -410,9 +441,9 @@ Every state also accepts the queries `HELLO`, `GET_ADAPTER` and `LIST_PADMAPS`.
 | `EOL_ADAPTER` | PROVISION |
 | `WRONG_ORIENTATION` | SET_PADMAP, SET_DEFAULT_PADMAP |
 
-The queries are valid in every state.
+The queries and `SET_BUTTON` are valid in every state.
 
-During a test the tester keeps reading commands: queries are answered at once, and anything else is refused with `ERROR code=2 msg=BUSY` rather than queued, so a host should wait for `SUMMARY` before changing the pad map. `PROVISION` is accepted in `FAULT` because a blank adapter puts the tester there, and provisioning it is the normal way out. In every other state, commands outside the state's set are answered with `ERROR code=8 msg=WRONG_STATE` naming the current state.
+During a test the tester keeps reading commands: queries and `SET_BUTTON` are answered at once, and anything else is refused with `ERROR code=2 msg=BUSY` rather than queued, so a host should wait for `SUMMARY` before changing the pad map. `PROVISION` is accepted in `FAULT` because a blank adapter puts the tester there, and provisioning it is the normal way out. In every other state, commands outside the state's set are answered with `ERROR code=8 msg=WRONG_STATE` naming the current state.
 
 ---
 
@@ -421,7 +452,11 @@ During a test the tester keeps reading commands: queries are answered at once, a
 ```
 # Host opens serial port and verifies device
 → HELLO
-← HELLO name=BondTest72 build=2026-06-03-74fb8fd uid=A1B2C3D4E5F60718 proto=4
+← HELLO name=BondTest72 build=2026-06-03-74fb8fd uid=A1B2C3D4E5F60718 proto=5 button=1
+
+# Host takes over test starts: the operator's button is turned off
+→ SET_BUTTON enabled=0
+← OK SET_BUTTON enabled=0
 
 # Adapter plugged in (asynchronous)
 ← EVENT ADAPTER_DETECTED aid=0123456789ABCDEF ahw=1 pm=2 active=2

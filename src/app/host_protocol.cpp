@@ -63,6 +63,18 @@ HostCommand HostProtocol::processLine(const char* line) {
     if (strncmp(line, "PROVISION ", sizeof("PROVISION ") - 1) == 0)
         return parseProvision(line + sizeof("PROVISION ") - 1);
 
+    // A missing or invalid enabled= still dispatches, so the host gets an
+    // error instead of silence.
+    const size_t sbLen = sizeof("SET_BUTTON") - 1;
+    if (strncmp(line, "SET_BUTTON", sbLen) == 0 && (line[sbLen] == ' ' || line[sbLen] == '\0')) {
+        uint32_t v;
+        KvStatus st = parseKvUint(line + sbLen, "enabled", v);
+        _buttonEnabledArg = st == KvStatus::ABSENT       ? BUTTON_ARG_MISSING
+                          : st == KvStatus::OK && v <= 1 ? (uint8_t)v
+                                                         : BUTTON_ARG_INVALID;
+        return HostCommand::SET_BUTTON;
+    }
+
     return HostCommand::NONE;
 }
 
@@ -221,7 +233,7 @@ void HostProtocol::sendAdapterInfo(uint8_t hwId, const uint8_t (&padmapIds)[Adap
                                     const PadMap* activePadMap,
                                     uint32_t lifespan, uint32_t dateOfManufacture,
                                     uint32_t insertions, uint32_t tests, bool eol,
-                                    bool dutPresent, const char* state) {
+                                    bool dutPresent, const char* state, bool buttonEnabled) {
     Serial.print("ADAPTER");
     Serial.print(" aid=");     Serial.print(_adapterUid);
     Serial.print(" ahw=");     Serial.print(hwId);
@@ -236,6 +248,7 @@ void HostProtocol::sendAdapterInfo(uint8_t hwId, const uint8_t (&padmapIds)[Adap
     // State machine state, so a host that connects mid-session can tell e.g.
     // READY from PASS without having seen the events.
     Serial.print(" state=");      Serial.print(state);
+    Serial.print(" button=");     Serial.print(buttonEnabled ? 1 : 0);
     Serial.println();
 }
 
@@ -331,6 +344,14 @@ void HostProtocol::sendEolWarning(uint32_t insertionCount) {
 
 void HostProtocol::sendWrongOrientation() {
     Serial.println("EVENT WRONG_ORIENTATION");
+}
+
+void HostProtocol::sendButtonIgnored() {
+    Serial.println("EVENT BUTTON_IGNORED");
+}
+
+bool HostProtocol::hostConnected() const {
+    return (bool)Serial;
 }
 
 // One direction group as CSV: per pullup level for STD, per curve sample for CAP.
@@ -456,7 +477,7 @@ void HostProtocol::sendOkPadmap(const char* what, uint8_t padmapId) {
 }
 
 // uid= is the tester's own RP2350 board ID, distinct from the adapter's aid=.
-void HostProtocol::sendHello() {
+void HostProtocol::sendHello(bool buttonEnabled) {
     Serial.print("HELLO name=");
     Serial.print(FW_NAME);
     Serial.print(" build=");
@@ -467,5 +488,7 @@ void HostProtocol::sendHello() {
     Serial.print(uidhex);
     Serial.print(" proto=");
     Serial.print(PROTOCOL_VERSION);
+    Serial.print(" button=");
+    Serial.print(buttonEnabled ? 1 : 0);
     Serial.println();
 }

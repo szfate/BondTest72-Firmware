@@ -26,6 +26,7 @@ constexpr uint8_t  BOOT_INIT_ATTEMPTS        = 3;    // adapter EEPROM reads at 
 constexpr uint32_t ADAPTER_INSERT_SETTLE_MS  = 100;  // wait after adapter presence first detected before the first EEPROM read — half-seated contacts read as garbage/blank
 constexpr uint32_t DUT_INSERT_SETTLE_MS      = 1000;  // debounce: ignore poll after insertion until connector is seated
 constexpr uint32_t DUT_POLL_INTERVAL_MS      = 250;   // DUT presence cadence — owned by the app's poll loop, not the detector
+constexpr uint32_t HOST_LINK_POLL_INTERVAL_MS = 100;  // host-port-closed check while the host has the START button disabled
 
 class StateMachine {
 public:
@@ -52,6 +53,8 @@ private:
     void pollAdapterLiveness(uint32_t now);
     void pollDut(uint32_t now);
     void pollAdapterInsertion(uint32_t now);
+    void pollHostLink(uint32_t now);  // re-enables the START button when the host that disabled it goes away
+    void handleSetButton();
     bool tryInitAdapter();
     bool eepromReadFailed() const;  // last tryInitAdapter() couldn't read the EEPROM — retryable
     bool provisionEeprom(const ProvisionRequest& req);
@@ -99,4 +102,8 @@ private:
     uint32_t      _adapterSettleUntil = 0;  // 0 = not detecting; else don't init adapter until this time (insertion settle)
     uint32_t      _lastDutPoll      = 0;
     uint32_t      _dutSettleUntil   = 0;
+
+    bool          _buttonEnabled         = true;   // SET_BUTTON; not stored, so a reset re-enables it
+    bool          _buttonReenableOnClose = false;  // host had the port open when it disabled the button
+    uint32_t      _lastHostLinkPoll      = 0;
 };
