@@ -33,7 +33,7 @@ def firmware_pad_maps() -> dict[int, list[tuple[int, str]]]:
 
 def test_registry_parses():
     maps = firmware_pad_maps()
-    assert sorted(maps) == [1, 2, 3, 4, 5, 6]
+    assert sorted(maps) == [1, 2, 3, 4, 5, 6, 7]
     assert len(maps[2]) == 64            # matches LIST_PADMAPS pads=64 for map 2
 
 

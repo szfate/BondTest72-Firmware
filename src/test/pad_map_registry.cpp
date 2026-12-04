@@ -13,6 +13,7 @@ static constexpr uint8_t GND  = 10;  // 1x1:   die pad 18
 static constexpr uint8_t GND3 = 26;  // 1x0p5: die pad 41
 static constexpr uint8_t GND5 = 26;  // 0p5x1: die pad 32
 static constexpr uint8_t GND6 = 53;  // TQVA:  die pad 42
+static constexpr uint8_t GND7 = 53;  // 0p5x0p5: DUT pin 18 (GND plane)
 static constexpr uint8_t GNDM = 43;  // MOSB:  die pad 54, its only GND pin
 
 // IO: paid per reading, so kept short. Sized for an OPEN pad at 280k charging
@@ -36,6 +37,10 @@ static constexpr uint16_t CAP_SETTLE_US = 20000;
       .settleUs=IO_SETTLE_US, .thresholds=&kThresh }
 #define IO6(m_, d_)  \
     { .adapterPin=(m_), .gndPin=GND6, \
+      .diePad=(d_), .strategy=TestStrategy::STANDARD, .padType=PadType::IO, \
+      .settleUs=IO_SETTLE_US, .thresholds=&kThresh }
+#define IO7(m_, d_)  \
+    { .adapterPin=(m_), .gndPin=GND7, \
       .diePad=(d_), .strategy=TestStrategy::STANDARD, .padType=PadType::IO, \
       .settleUs=IO_SETTLE_US, .thresholds=&kThresh }
 #define IOM(m_, d_)  \
@@ -513,10 +518,81 @@ static const TestCase _pm6Cases[] = {
 };
 static_assert(sizeof(_pm6Cases) / sizeof(_pm6Cases[0]) == 41, "pm6 case count mismatch");
 
+// — Pad map 7: 0p5x0p5 ———————————————————————————————————————————————————————
+// Source: docs/DUT_PADMAP_0P5X0P5.md. All pads bonded. DVSS pads 2, 19, 36, 42
+// go to the GND plane (GND pins 10, 18, 26, 46, 53, 61). Die pads 3 and 35 are
+// each on two DUT pins; one case per pad.
+
+static const TestCase _pm7Cases[] = {
+    // ── top: die pads  0– 1 (apin 63–64) ────────────────────────────────────
+    IO7( 63,  0),
+    IO7( 64,  1),  // [gap: DVSS dp2, VDD_IO_3 dp3 → apins 62&60 (shared net)]
+    // ── top: die pads  4–10 (apin 65–70, 1) ─────────────────────────────────
+    IO7( 65,  4),
+    IO7( 66,  5),
+    IO7( 67,  6),
+    IO7( 68,  7),
+    IO7( 69,  8),
+    IO7( 70,  9),
+    IO7(  1, 10),
+    // ── left: die pads 11–18 (apin 2–8, 11) ─────────────────────────────────
+    IO7(  2, 11),
+    IO7(  3, 12),
+    IO7(  4, 13),
+    IO7(  5, 14),
+    IO7(  6, 15),
+    IO7(  7, 16),
+    IO7(  8, 17),
+    IO7( 11, 18),  // [gap: DVSS dp19, VDD_IO_1 dp20 → apin17]
+    // ── left: die pads 21–27 (apin 12–16, 19–20) ────────────────────────────
+    IO7( 12, 21),
+    IO7( 13, 22),
+    IO7( 14, 23),
+    IO7( 15, 24),
+    IO7( 16, 25),
+    IO7( 19, 26),
+    IO7( 20, 27),
+    // ── bottom: die pads 28–34 (apin 21–24, 28–30) ──────────────────────────
+    IO7( 21, 28),
+    IO7( 22, 29),
+    IO7( 23, 30),
+    IO7( 24, 31),
+    IO7( 28, 32),
+    IO7( 29, 33),
+    IO7( 30, 34),  // [gap: VDD_IO_2 dp35 → apins 25&27 (shared net), DVSS dp36]
+    // ── bottom: die pads 37–38 (apin 31, 40) ────────────────────────────────
+    IO7( 31, 37),
+    IO7( 40, 38),
+    // ── right: die pads 39–40 (apin 41–42) ──────────────────────────────────
+    IO7( 41, 39),
+    IO7( 42, 40),  // [gap: VDD_CORE_1 dp41 → apin47, DVSS dp42]
+    // ── right: die pads 43–55 (apin 43–45, 48–51, 54–59) ────────────────────
+    IO7( 43, 43),
+    IO7( 44, 44),
+    IO7( 45, 45),
+    IO7( 48, 46),
+    IO7( 49, 47),
+    IO7( 50, 48),
+    IO7( 51, 49),
+    IO7( 54, 50),
+    IO7( 55, 51),
+    IO7( 56, 52),
+    IO7( 57, 53),
+    IO7( 58, 54),
+    IO7( 59, 55),
+    // ── VDD (assumed bypass caps, as on the rest of the family) ─────────────
+    { .adapterPin = 62, .gndPin = GND7, .diePad =  3, .strategy = TestStrategy::CAP_SENSE, .padType = PadType::VDDIO,    .settleUs = CAP_SETTLE_US, .thresholds = &kThresh },  // dp3 VDD_IO_3, DUT 9&11 (apins 62&60, shared net)
+    { .adapterPin = 17, .gndPin = GND7, .diePad = 20, .strategy = TestStrategy::CAP_SENSE, .padType = PadType::VDDIO,    .settleUs = CAP_SETTLE_US, .thresholds = &kThresh },  // dp20 VDD_IO_1
+    { .adapterPin = 25, .gndPin = GND7, .diePad = 35, .strategy = TestStrategy::CAP_SENSE, .padType = PadType::VDDIO,    .settleUs = CAP_SETTLE_US, .thresholds = &kThresh },  // dp35 VDD_IO_2, DUT 46&44 (apins 25&27, shared net)
+    { .adapterPin = 47, .gndPin = GND7, .diePad = 41, .strategy = TestStrategy::CAP_SENSE, .padType = PadType::VDD_CORE, .settleUs = CAP_SETTLE_US, .thresholds = &kThresh },  // dp41 VDD_CORE_1
+};
+static_assert(sizeof(_pm7Cases) / sizeof(_pm7Cases[0]) == 52, "pm7 case count mismatch");
+
 #undef IO
 #undef IO3
 #undef IO5
 #undef IO6
+#undef IO7
 #undef IOM
 
 static const PadMap _maps[] = {
@@ -593,6 +669,21 @@ static const PadMap _maps[] = {
                                     // 1x1 pair 61/53: TQVA's GND dut set {10,18,53,61}
                                     // is mirror-closed under 71−dut, so a flipped DUT
                                     // still conducts GND↔GND and reads PRESENT.)
+        .presenceThresholdV = 0.3f,
+        .checkOrientation   = true,
+        .directions         = MeasureDirections::REVERSE_ONLY,
+    },
+    {
+        .id                 = 7,
+        .name               = "0p5x0p5",
+        .pinout             = AdapterPinout::Mezzanine70,
+        .cases              = _pm7Cases,
+        .caseCount          = 52,
+        .presencePadA       = 26,  // GND (DUT 45). Flipped mirror sees DUT 26 (bidir[27], IO)
+        .presencePadB       = 46,  // GND (DUT 25). Flipped mirror sees DUT 46 (VDD_IO_2):
+                                    // only an ESD diode between them, so a reversed DUT
+                                    // should read open. Not 61/53 or 10/18: those GND pins
+                                    // mirror onto GND. TODO(bench): confirm reversed = open.
         .presenceThresholdV = 0.3f,
         .checkOrientation   = true,
         .directions         = MeasureDirections::REVERSE_ONLY,

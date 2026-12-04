@@ -207,6 +207,32 @@ SHAPE_TQVA = DieShape(
     ),
 )
 
+# 0p5x0p5 — docs/DUT_PADMAP_0P5X0P5.md. Generic 0.5×0.5 die, 1936 × 2531 µm,
+# every pad bonded. Drawn as seen on the board: from run 2 COBs on, the die
+# sits rotated 180°, so dp0 (clk) is bottom-left and the ring starts at dp28
+# (top-right). DVSS pads go to the GND plane with no adapter pin of their own.
+SHAPE_0P5X0P5 = DieShape(
+    name="0p5x0p5",
+    top=11, left=17, bottom=11, right=17,
+    aspect_ratio=1936 / 2531,
+    ring=(
+        # top (dp 28–38)
+        _io(28), _io(29), _io(30), _io(31), _io(32), _io(33), _io(34),
+        _vdd(35), _bus(36), _io(37), _io(38),
+        # left (dp 39–55)
+        _io(39), _io(40), _core(41), _bus(42),
+        _io(43), _io(44), _io(45), _io(46), _io(47), _io(48), _io(49),
+        _io(50), _io(51), _io(52), _io(53), _io(54), _io(55),
+        # bottom (dp 0–10)
+        _io(0), _io(1), _bus(2), _vdd(3),
+        _io(4), _io(5), _io(6), _io(7), _io(8), _io(9), _io(10),
+        # right (dp 11–27)
+        _io(11), _io(12), _io(13), _io(14), _io(15), _io(16), _io(17), _io(18),
+        _bus(19), _vdd(20),
+        _io(21), _io(22), _io(23), _io(24), _io(25), _io(26), _io(27),
+    ),
+)
+
 # Firmware pad map ID → die shape. Several pad maps can share a die: pad map 1
 # is the early 1x1 board with one trace left unconnected.
 SHAPES_BY_PADMAP: dict[int, DieShape] = {
@@ -216,6 +242,7 @@ SHAPES_BY_PADMAP: dict[int, DieShape] = {
     4: SHAPE_MOSB,
     5: SHAPE_0P5X1,
     6: SHAPE_TQVA,
+    7: SHAPE_0P5X0P5,
 }
 
 

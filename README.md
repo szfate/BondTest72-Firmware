@@ -78,6 +78,7 @@ The adapter board is specific to a die form factor (e.g. 1×0.5, 1×1) and conne
 | Mezzanine70 r2 | MOSB | 4 | G801-MOSB | Only for the MOSB die and board design |
 | Mezzanine70 r2 | 0p5x1       | 5 | 0p5x1 | |
 | Mezzanine70 r2 | TQVA | 6 | G801-TQVA | Only for the TQVA die and board design |
+| Mezzanine70 r2 | 0p5x0p5 | 7 | 0p5x0p5 | |
 
 Hardware IDs (`ahw` / EEPROM byte 2): `0x01` = Mezzanine70 r1, `0x02` = Mezzanine70 r2. The r2 board is identical except the onboard self-test diode is replaced with a 1 kΩ precision resistor, so `selfTest()` checks measured resistance instead of diode asymmetry.
 
@@ -220,6 +221,7 @@ docs/
 ├── DUT_PADMAP_0P5X1.md     pad map — 0p5x1 die
 ├── DUT_PADMAP_MOSB.md      pad map — G801-MOSB die
 ├── DUT_PADMAP_TQVA.md      pad map — G801-TQVA die
+├── DUT_PADMAP_0P5X0P5.md   pad map — 0p5x0p5 die
 ├── RESULTS_JSONL.md      results file format (GUI and factory tool)
 ├── GLOSSARY.md           shared vocabulary
 └── RP2350 PINMAP.md      MCU GPIO assignments

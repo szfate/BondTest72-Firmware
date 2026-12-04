@@ -36,7 +36,7 @@ uv run tools/provision.py --port COM3 --hw 1 --padmap 3 --date 20260601 --yes
 | `--port` | *(required)* | Serial port |
 | `--baud` | `115200` | Baud rate |
 | `--hw` | — (read only) | Hardware ID (1 = Mezzanine70 r1, 2 = Mezzanine70 r2). Give it together with `--padmap` to write |
-| `--padmap` | — (read only) | Pad map IDs, comma-separated; the first is the default. `--help` lists the IDs this firmware has (1 = 1x1 v1, 2 = 1x1 v2, 3 = 1x0p5, 4 = G801-MOSB, 5 = 0p5x1, 6 = G801-TQVA) |
+| `--padmap` | — (read only) | Pad map IDs, comma-separated; the first is the default. `--help` lists the IDs this firmware has (1 = 1x1 v1, 2 = 1x1 v2, 3 = 1x0p5, 4 = G801-MOSB, 5 = 0p5x1, 6 = G801-TQVA, 7 = 0p5x0p5) |
 | `--lifespan` | existing, else `250` | Max insertions before EOL. Raising it above the insertion count clears the EOL flag; lowering it to the insertion count or below is refused (counters kept) |
 | `--date` | existing, else today | Manufacture date in `YYYYMMDD` format |
 | `--override` | `false` | Reset insertion/test counters and EOL to 0; also allows provisioning an adapter whose record can't be read, or a lifespan at or below the old insertion count |
