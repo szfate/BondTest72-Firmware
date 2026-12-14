@@ -50,9 +50,10 @@ static constexpr uint16_t CAP_SETTLE_US = 20000;
 
 // Pad map sources list DUT pins; adapter_pin = 71 − dut_pin for every map.
 
-// — Pad map 1: Mezzanine70 v1 ——————————————————————————————————————————————
+// — Pad map 1: 1x1 v1 ——————————————————————————————————————————————————————
 // Source: docs/DUT_PADMAP_1X1.md. GND pins: 10, 18, 26, 46, 53, 61.
-// Die pad 63 (PWR_AUX, apin 52) left out: its trace is unconnected on v1 boards.
+// v1 is the DUT's COB board, not the adapter. Die pad 63 (PWR_AUX, apin 52) left
+// out: its trace is unconnected on v1 COB boards.
 
 static const TestCase _pm1Cases[] = {
     // ── die pads  0– 7 (apin 63–70) ─────────────────────────────────────────
@@ -130,8 +131,8 @@ static const TestCase _pm1Cases[] = {
 };
 static_assert(sizeof(_pm1Cases) / sizeof(_pm1Cases[0]) == 63, "pm1 case count mismatch");
 
-// — Pad map 2: Mezzanine70 v2 ——————————————————————————————————————————————
-// Pad map 1 plus die pad 63 (PWR_AUX, apin 52).
+// — Pad map 2: 1x1 v2 ——————————————————————————————————————————————————————
+// For v2 and later COB boards: pad map 1 plus die pad 63 (PWR_AUX, apin 52).
 
 static const TestCase _pm2Cases[] = {
     // ── die pads  0– 7 (apin 63–70) ─────────────────────────────────────────
@@ -210,7 +211,7 @@ static const TestCase _pm2Cases[] = {
 };
 static_assert(sizeof(_pm2Cases) / sizeof(_pm2Cases[0]) == 64, "pm2 case count mismatch");
 
-// — Pad map 3: 1x0p5 Mezzanine70 v1 ————————————————————————————————————————
+// — Pad map 3: 1x0p5 ———————————————————————————————————————————————————————
 // Source: docs/DUT_PADMAP_1X0P5.md. GND pins: 10, 18, 26, 46, 53, 61.
 
 static const TestCase _pm3Cases[] = {
@@ -377,7 +378,7 @@ static const TestCase _pm4Cases[] = {
 };
 static_assert(sizeof(_pm4Cases) / sizeof(_pm4Cases[0]) == 68, "pm4 case count mismatch");
 
-// — Pad map 5: 0p5x1 Mezzanine70 v1 —————————————————————————————————————————
+// — Pad map 5: 0p5x1 ————————————————————————————————————————————————————————
 // Source: docs/DUT_PADMAP_0P5X1.md. GND pins: 10, 18, 26, 46, 53, 61. Die pads
 // 3 and 40 are GND-plane-only. All VDD pads have bypass caps and are labelled
 // VDDIO until the die documentation distinguishes the rails.

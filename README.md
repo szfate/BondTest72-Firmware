@@ -50,7 +50,7 @@ The system is a two-board design:
 └──────────────────────────────────┘
 ```
 
-The adapter board is specific to a die form factor (e.g. 1×0.5, 1×1) and connector type. Different adapters can also support testing customer boards directly, provided a compatible connector is used. The adapter's EEPROM stores metadata (hardware ID, pad map ID, insertion count, manufacturing date) so the firmware automatically selects the correct test sequence when an adapter is plugged in.
+The adapter board is specific to a DUT connector and its pinout, not to a die: the pad map describes the die. Different adapters can also support testing customer boards directly, provided a compatible connector is used. The adapter's EEPROM stores metadata (hardware ID, pad map IDs, insertion count, manufacturing date), and the firmware selects the adapter's default pad map when it is plugged in. The host can select another one.
 
 | Component | Part | Notes |
 |-----------|------|-------|
@@ -58,29 +58,42 @@ The adapter board is specific to a die form factor (e.g. 1×0.5, 1×1) and conne
 | Muxes | 3× CH446X 24:5 matrix | 72 channels total |
 | LEDs | 2× SK6812 addressable RGB | Single-GPIO series chain (D1 status, D2 result) |
 | EEPROM | AT21CS01 | Microchip Single-Wire Interface (SWI) — **not** Dallas/Maxim 1-Wire |
-| Host interface | USB CDC serial | 115200 baud, line-oriented text |
+| Host interface | USB CDC serial | Micro-USB connector on the Pico 2; 115200 baud, line-oriented text |
 
-### ADC buses
+### Mux buses
 
-| Bus | GPIO | ADC | Role |
-|-----|------|-----|------|
-| COM_D | GP26 | ADC0 | Unused |
-| COM_A | GP27 | ADC1 | Kelvin sense — the measurement input |
-| COM_C | GP28 | ADC2 | Unused |
+Each CH446X connects any of its 24 channels to five shared buses (Y0–Y4).
+
+| Bus | CH446X | Role | GPIO / ADC |
+|-----|--------|------|------------|
+| COM_A | Y0 | Kelvin sense, the measurement input | GP27 / ADC1 |
+| COM_B | Y1 | GND return (reference pin) | — |
+| COM_C | Y2 | 280 kΩ pullup, ~10 µA source | GP28 / ADC2, debug only |
+| COM_D | Y3 | 27.4 kΩ pullup, ~100 µA source | GP26 / ADC0, debug only |
+| COM_E | Y4 | 2.49 kΩ pullup, ~1 mA source | — (tester header J1 pin 7) |
 
 ### Known adapters
 
-| Adapter | Sticker | Pad map ID | Die | Notes |
-|---------|---------|-----------|-----|-------|
-| Mezzanine70 r1 | COB v1  | 1 | 1x1   | Early die samples with an unconnected trace |
-| Mezzanine70 r2 | 1x1 v2+ | 2 | 1x1   | Fixed COB boards |
-| Mezzanine70 r2 | 1x0p5       | 3 | 1x0p5 | First 1x0p5 die adapter |
-| Mezzanine70 r2 | MOSB | 4 | G801-MOSB | Only for the MOSB die and board design |
-| Mezzanine70 r2 | 0p5x1       | 5 | 0p5x1 | |
-| Mezzanine70 r2 | TQVA | 6 | G801-TQVA | Only for the TQVA die and board design |
-| Mezzanine70 r2 | 0p5x0p5 | 7 | 0p5x0p5 | |
+| Adapter | Hardware ID (`ahw` / EEPROM byte 2) | Self-test part |
+|---------|-------------------------------------|----------------|
+| Mezzanine70 r1 | `0x01` | Diode: `selfTest()` checks its asymmetry |
+| Mezzanine70 r2 | `0x02` | 1 kΩ precision resistor: `selfTest()` checks the measured resistance |
 
-Hardware IDs (`ahw` / EEPROM byte 2): `0x01` = Mezzanine70 r1, `0x02` = Mezzanine70 r2. The r2 board is identical except the onboard self-test diode is replaced with a 1 kΩ precision resistor, so `selfTest()` checks measured resistance instead of diode asymmetry.
+Electrically the two revisions are otherwise the same, and they share one connector pinout.
+
+### Pad maps
+
+A pad map belongs to the DUT (the die and its COB board), not to the adapter revision. All of these are written for the Mezzanine70 pinout, so each one runs on both r1 and r2. The sticker on an adapter names the default pad map it was provisioned with.
+
+| ID | Name | Die | Sticker | Notes |
+|----|------|-----|---------|-------|
+| 1 | 1x1 v1    | 1x1       | COB v1  | v1 COB boards: the trace of die pad 63 is unconnected, so that pad is not tested |
+| 2 | 1x1 v2    | 1x1       | 1x1 v2+ | v2 and later COB boards, with that trace fixed |
+| 3 | 1x0p5     | 1x0p5     | 1x0p5   | |
+| 4 | G801-MOSB | G801-MOSB | MOSB    | Only for the MOSB die and board design |
+| 5 | 0p5x1     | 0p5x1     | 0p5x1   | |
+| 6 | G801-TQVA | G801-TQVA | TQVA    | Only for the TQVA die and board design |
+| 7 | 0p5x0p5   | 0p5x0p5   | 0p5x0p5 | |
 
 ---
 
